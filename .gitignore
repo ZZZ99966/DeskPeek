@@ -1,0 +1,11 @@
+/build/
+/bin/
+/obj/
+*.exe
+*.pdb
+*.user
+*.lnk
+layout.txt
+DeskPeekStartup.off
+*.log
+.vs/

@@ -1,0 +1,237 @@
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+using System.IO;
+using System.Diagnostics;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+// Per-pixel alpha is independent of the system's transparency preference.
+sealed class Pane : NativeWindow, IDisposable
+{
+    [DllImport("user32.dll", SetLastError = true)]
+    static extern bool UpdateLayeredWindow(IntPtr hwnd, IntPtr dc, IntPtr dest, ref Size size, IntPtr source, ref Point origin, uint color, ref Blend blend, int flags);
+    [DllImport("gdi32.dll")]
+    static extern IntPtr CreateCompatibleDC(IntPtr dc);
+    [DllImport("gdi32.dll")]
+    static extern bool DeleteDC(IntPtr dc);
+    [DllImport("gdi32.dll")]
+    static extern IntPtr SelectObject(IntPtr dc, IntPtr obj);
+    [DllImport("gdi32.dll")]
+    static extern bool DeleteObject(IntPtr obj);
+    [DllImport("user32.dll")]
+    static extern IntPtr SetCapture(IntPtr hwnd);
+    [DllImport("user32.dll")]
+    static extern bool ReleaseCapture();
+    [DllImport("user32.dll")]
+    static extern bool TrackMouseEvent(ref Track info);
+    [StructLayout(LayoutKind.Sequential)]
+    struct Track
+    {
+        public int size, flags;
+        public IntPtr handle;
+        public int ms;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    struct Blend
+    {
+        public byte operation, flags, alpha, format;
+    }
+
+    public Action<Point> down, move, up, right;
+    public Action leave, cancel;
+    public bool held, tracking;
+    public Point origin;
+    string caption;
+    Bitmap art;
+    bool fallback;
+    public Pane(string title)
+    {
+        caption = title;
+    }
+
+    public void Set(Bitmap b)
+    {
+        if (art != null)
+            art.Dispose();
+        art = b;
+        if (Handle != IntPtr.Zero)
+            Paint();
+    }
+
+    public void Flow(Center center, Bitmap scene)
+    {
+        if (art == null || art.Size != scene.Size || art.Height == Center.Mini)
+            return;
+        int top = art.Height * 182 / Center.Full;
+        var clip = new Rectangle(159, top, 163, art.Height * 118 / Center.Full + 2);
+        using (var g = Glass.G(art))
+        {
+            g.SetClip(clip);
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.DrawImageUnscaled(scene, 0, 0);
+            g.CompositingMode = CompositingMode.SourceOver;
+            center.Curves(g);
+        }
+
+        if (Handle != IntPtr.Zero)
+            Paint();
+    }
+
+    public void Place(IntPtr parent, Point pt)
+    {
+        if (Handle != IntPtr.Zero && (!Native.IsWindow(Handle) || Native.GetParent(Handle) != parent))
+        {
+            if (Native.IsWindow(Handle))
+                DestroyHandle();
+            else
+                ReleaseHandle();
+            held = false;
+            tracking = false;
+        }
+
+        if (parent == IntPtr.Zero || art == null)
+            return;
+        origin = pt;
+        Native.ScreenToClient(parent, ref pt);
+        if (Handle == IntPtr.Zero)
+        {
+            fallback = false;
+            CreateHandle(new CreateParams { Caption = caption, Parent = parent, Style = 0x44000000, ExStyle = 0x08080080, X = pt.X, Y = pt.Y, Width = art.Width, Height = art.Height });
+            Paint();
+        }
+
+        Native.SetWindowPos(Handle, IntPtr.Zero, pt.X, pt.Y, art.Width, art.Height, 0x50);
+    }
+
+    void Paint()
+    {
+        if (!fallback)
+        {
+            var dc = CreateCompatibleDC(IntPtr.Zero);
+            var bmp = art.GetHbitmap(Color.FromArgb(0));
+            var old = SelectObject(dc, bmp);
+            var origin0 = Point.Empty;
+            var size = art.Size;
+            var blend = new Blend
+            {
+                alpha = 255,
+                format = 1
+            };
+            try
+            {
+                fallback = !UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, ref size, dc, ref origin0, 0, ref blend, 2);
+            }
+            finally
+            {
+                SelectObject(dc, old);
+                DeleteObject(bmp);
+                DeleteDC(dc);
+            }
+        }
+
+        if (fallback)
+        {
+            SetWindowLong(Handle, -20, 0x08000080);
+            Native.SetWindowRgn(Handle, Native.CreateRoundRectRgn(0, 0, art.Width, art.Height, 54, 54), true);
+            using (var g = Graphics.FromHwnd(Handle))
+            {
+                g.Clear(Theme.bg);
+                g.DrawImageUnscaled(art, 0, 0);
+            }
+        }
+    }
+
+    [DllImport("user32.dll")]
+    static extern int SetWindowLong(IntPtr h, int index, int val);
+    protected override void WndProc(ref Message m)
+    {
+        int pos = unchecked((int)m.LParam.ToInt64());
+        Point p = new Point((short)(pos & 65535), (short)(pos >> 16));
+        switch (m.Msg)
+        {
+            case 15:
+                base.WndProc(ref m);
+                if (fallback && Handle != IntPtr.Zero)
+                    using (var g = Graphics.FromHwnd(Handle))
+                    {
+                        g.Clear(Theme.bg);
+                        g.DrawImageUnscaled(art, 0, 0);
+                    }
+
+                return;
+            case 0x318:
+                if (m.WParam != IntPtr.Zero)
+                    using (var g = Graphics.FromHdc(m.WParam))
+                    {
+                        g.Clear(Color.Black);
+                        g.DrawImageUnscaled(art, 0, 0);
+                    }
+
+                return;
+            case 20:
+                m.Result = (IntPtr)1;
+                return;
+            case 32:
+                Cursor.Current = Cursors.Hand;
+                m.Result = (IntPtr)1;
+                return;
+            case 33:
+                m.Result = (IntPtr)3;
+                return;
+            case 0x201:
+                held = true;
+                SetCapture(Handle);
+                down(p);
+                return;
+            case 0x202:
+                if (held)
+                {
+                    held = false;
+                    ReleaseCapture();
+                    up(p);
+                }
+
+                return;
+            case 0x215:
+                if (held && cancel != null)
+                    cancel();
+                held = false;
+                return;
+            case 0x200:
+                if (!tracking)
+                {
+                    var t = new Track
+                    {
+                        size = Marshal.SizeOf(typeof(Track)),
+                        flags = 2,
+                        handle = Handle
+                    };
+                    tracking = TrackMouseEvent(ref t);
+                }
+
+                move(p);
+                return;
+            case 0x2A3:
+                tracking = false;
+                if (leave != null)
+                    leave();
+                return;
+            case 0x205:
+                right(p);
+                return;
+        }
+
+        base.WndProc(ref m);
+    }
+
+    public void Dispose()
+    {
+        if (Handle != IntPtr.Zero)
+            DestroyHandle();
+        if (art != null)
+            art.Dispose();
+    }
+}
