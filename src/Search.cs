@@ -7,80 +7,33 @@ using System.Diagnostics;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
-class Entry
+sealed partial class SearchPanel : Form
 {
-    public string path, name;
-    public int group;
-    public long stamp;
-    public Bitmap icon;
-    public override string ToString()
-    {
-        return name;
-    }
-}
-
-sealed class Results : ListBox
-{
-    public Results()
-    {
-        SetStyle(ControlStyles.OptimizedDoubleBuffer, true);
-    }
-}
-
-sealed class SearchPanel : Form
-{
-    readonly TextBox input = new TextBox();
-    public bool effects = true;
-    readonly Timer highlight = new Timer
-    {
-        Interval = 16
-    };
-    readonly Stopwatch focusTime = new Stopwatch();
-    float reveal;
-    void Shine()
-    {
-        if (preview || !effects || !Visible)
-            return;
-        focusTime.Restart();
-        reveal = 0;
-        highlight.Start();
-    }
-
-    protected override void Dispose(bool disposing)
-    {
-        if (disposing)
-            highlight.Dispose();
-        base.Dispose(disposing);
-    }
-
-    readonly Results rows = new Results();
-    readonly Label status = new Label();
-    readonly Button[] filters = new Button[4];
-    readonly string[] titles =
-    {
-        "全部",
-        "快捷方式",
-        "文件夹",
-        "文件"
-    };
+    public const int PanelHeight = 542;
+    const int RowTop = 115, RowHeight = 54, PageSize = 7;
+    readonly SearchInput input = new SearchInput();
+    readonly ImeWatcher ime;
     readonly Action toggle;
-    readonly Button icons;
-    List<Entry> all = new List<Entry>();
-    int group;
-    bool suspended, composing;
-    public bool preview;
-    Action<Entry> chosen;
-    int slot;
-    public void Pick(Point location, int n, Action<Entry> action)
+    readonly FileMemory memory;
+    readonly Timer frames = new Timer
     {
-        if (Visible)
-            Dismiss();
-        chosen = action;
-        slot = n;
-        group = 0;
-        Filter();
-        Pop(location, false);
-        Native.SendMessage(input.Handle, 0x1501, (IntPtr)1, "搜索并替换第 " + (n + 1) + " 个应用");
+        Interval = 15
+    };
+    readonly Stopwatch clock = Stopwatch.StartNew();
+    readonly Stack<Tuple<string, string, string>> trail = new Stack<Tuple<string, string, string>>();
+    List<Entry> all = new List<Entry>();
+    readonly List<Entry> results = new List<Entry>();
+    int group, slot, cabinet = -1, sort, selected, first;
+    bool partialScan, composing, suspended, busy, descending = true, desktopVisible;
+    string folder = "", notice = "";
+    Action<Entry> chosen;
+    public bool effects = true, preview;
+    public bool IsCabinet
+    {
+        get
+        {
+            return cabinet >= 0;
+        }
     }
 
     public bool Ready
@@ -95,30 +48,85 @@ sealed class SearchPanel : Form
     {
         get
         {
-            return rows.Items.Count;
+            return results.Count;
         }
     }
 
-    public void Query(string s)
+    Entry Current
     {
-        input.Text = s;
+        get
+        {
+            return selected >= 0 && selected < Count ? results[selected] : null;
+        }
     }
 
-    public void Category(int i)
+    public SearchPanel(Action toggle) : this(toggle, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DeskPeekLite", "cabinet.txt"))
     {
-        filters[i].PerformClick();
     }
 
-    public void SetEntries(List<Entry> list)
+    internal SearchPanel(Action toggle, string storage)
     {
-        all = list;
-        Filter();
+        this.toggle = toggle;
+        memory = new FileMemory(storage);
+        Font = Glass.text;
+        AutoScaleMode = AutoScaleMode.None;
+        DoubleBuffered = true;
+        Text = "桌面速览";
+        BackColor = Theme.bg;
+        ForeColor = Theme.white;
+        FormBorderStyle = FormBorderStyle.None;
+        StartPosition = FormStartPosition.Manual;
+        ShowInTaskbar = false;
+        ClientSize = new Size(Theme.W, PanelHeight);
+        using (var p = Theme.Round(ClientRectangle, 40))
+            Region = new Region(p);
+        input.BorderStyle = BorderStyle.None;
+        input.BackColor = Theme.bg;
+        input.ForeColor = Theme.white;
+        input.Font = new Font("Microsoft YaHei UI", 16, GraphicsUnit.Pixel);
+        input.SetBounds(54, 17, 408, 26);
+        input.AccessibleName = "搜索桌面项目";
+        ime = new ImeWatcher(v => composing = v);
+        input.HandleCreated += (s, e) => ime.AssignHandle(input.Handle);
+        input.TextChanged += (s, e) =>
+        {
+            if (!suspended)
+            {
+                Filter();
+                Shine();
+            }
+        };
+        Controls.Add(input);
+        frames.Tick += (s, e) => Frame();
+        Deactivate += (s, e) =>
+        {
+            if (!preview && Visible && !busy)
+                BeginInvoke((Action)(() =>
+                {
+                    if (!busy && Visible && Native.GetForegroundWindow() != Handle && !ContainsFocus)
+                        Dismiss();
+                }));
+        };
     }
 
-    public void IconsReady()
+    protected override bool ShowWithoutActivation
     {
-        if (Visible)
-            rows.Invalidate();
+        get
+        {
+            return preview;
+        }
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            frames.Dispose();
+            tip.Dispose();
+            input.Font.Dispose();
+        }
+
+        base.Dispose(disposing);
     }
 
     protected override void WndProc(ref Message m)
@@ -132,201 +140,28 @@ sealed class SearchPanel : Form
         base.WndProc(ref m);
     }
 
-    protected override bool ShowWithoutActivation
+    sealed class SearchInput : TextBox
     {
-        get
+        public string hint;
+        protected override void WndProc(ref Message m)
         {
-            return preview;
-        }
-    }
-
-    Button Make(string caption, int x, int y, int width, EventHandler click)
-    {
-        var b = new Button
-        {
-            Text = caption,
-            Bounds = new Rectangle(x, y, width, 30),
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Theme.bg,
-            ForeColor = Theme.muted,
-            Font = Theme.small,
-            TabStop = false,
-            Cursor = Cursors.Hand
-        };
-        b.FlatAppearance.BorderSize = 0;
-        b.FlatAppearance.MouseOverBackColor = Theme.selected;
-        b.Click += click;
-        Controls.Add(b);
-        return b;
-    }
-
-    protected override void OnPaint(PaintEventArgs e)
-    {
-        base.OnPaint(e);
-        var g = e.Graphics;
-        Theme.Glass(g);
-        using (var pen = new Pen(Theme.edge))
-        using (var r = Theme.Round(new Rectangle(0, 0, Width - 1, Height - 1), 32))
-        {
-            g.DrawPath(pen, r);
-            pen.Color = Color.FromArgb(51, 52, 56);
-            g.DrawLine(pen, 18, 57, Width - 18, 57);
-            g.DrawLine(pen, 18, Height - 43, Width - 18, Height - 43);
-        }
-
-        if (reveal > 0 && reveal < 1)
-        {
-            int x = 20 + (int)(reveal * (Width - 40));
-            int l = Math.Max(18, x - 90), r = Math.Min(x + 90, Width - 18);
-            using (var b = new LinearGradientBrush(new Point(l, 57), new Point(r, 57), Color.Transparent, Glass.mint))
+            base.WndProc(ref m);
+            if ((m.Msg == 15 || m.Msg == 0x318 && m.WParam != IntPtr.Zero) && TextLength == 0 && !string.IsNullOrEmpty(hint))
             {
-                b.InterpolationColors = new ColorBlend
+                using (var g = m.Msg == 15 ? CreateGraphics() : Graphics.FromHdc(m.WParam))
                 {
-                    Positions = new float[]
-                    {
-                        0,
-                        .5f,
-                        1
-                    },
-                    Colors = new[]
-                    {
-                        Color.FromArgb(0, Glass.mint),
-                        Color.FromArgb((int)(210 * Math.Sin(Math.PI * reveal)), Glass.mint),
-                        Color.FromArgb(0, Glass.mint)
-                    }
-                };
-                using (var pen = new Pen(b, 2))
-                    g.DrawLine(pen, l, 57, r, 57);
+                    TextRenderer.DrawText(g, hint, Font, new Rectangle(0, 0, Width, Height), Glass.dim, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
+                }
             }
         }
     }
 
-    public SearchPanel(Action toggle)
-    {
-        this.toggle = toggle;
-        highlight.Tick += (s, e) =>
-        {
-            reveal = Math.Min(1, focusTime.ElapsedMilliseconds / 320f);
-            if (reveal >= 1 || !Visible)
-                highlight.Stop();
-            Invalidate(new Rectangle(16, 54, Width - 32, 7));
-        };
-        Font = Theme.regular;
-        AutoScaleMode = AutoScaleMode.None;
-        DoubleBuffered = true;
-        Text = "桌面速览";
-        BackColor = Theme.bg;
-        ForeColor = Theme.white;
-        FormBorderStyle = FormBorderStyle.None;
-        StartPosition = FormStartPosition.Manual;
-        ShowInTaskbar = false;
-        ClientSize = new Size(Theme.W, 447);
-        using (var p = Theme.Round(ClientRectangle, 32))
-            Region = new Region(p);
-        input.BorderStyle = BorderStyle.None;
-        input.BackColor = Theme.bg;
-        input.ForeColor = Theme.white;
-        input.Font = Theme.large;
-        input.SetBounds(57, 17, 410, 26);
-        input.AccessibleName = "搜索桌面项目";
-        Controls.Add(input);
-        input.TextChanged += (s, e) =>
-        {
-            if (!suspended)
-            {
-                Filter();
-                Shine();
-            }
-        };
-        ime = new ImeWatcher(v => composing = v);
-        input.HandleCreated += (s, e) =>
-        {
-            Native.SendMessage(input.Handle, 0x1501, (IntPtr)1, "搜索桌面上的应用和文件");
-            ime.AssignHandle(input.Handle);
-        };
-        var close = Make("×", 476, 12, 38, (s, e) => Dismiss());
-        close.Font = new Font("Segoe UI", 15);
-        for (int i = 0; i < 4; i++)
-        {
-            int k = i;
-            filters[i] = Make(titles[i], 14 + i * 78, 66, 74, (s, e) =>
-            {
-                group = k;
-                Filter();
-                Shine();
-                input.Focus();
-            });
-        }
-
-        icons = Make("显示桌面图标", 395, 66, 117, (s, e) =>
-        {
-            Dismiss();
-            this.toggle();
-        });
-        rows.BorderStyle = BorderStyle.None;
-        rows.BackColor = Theme.bg;
-        rows.ForeColor = Theme.white;
-        rows.Font = Theme.regular;
-        rows.DrawMode = DrawMode.OwnerDrawFixed;
-        rows.IntegralHeight = false;
-        rows.ItemHeight = 42;
-        rows.SetBounds(14, 103, 500, 294);
-        rows.DrawItem += (s, e) =>
-        {
-            if (e.Index < 0 || e.Index >= rows.Items.Count)
-                return;
-            var item = (Entry)rows.Items[e.Index];
-            var area = e.Bounds;
-            using (var brush = new SolidBrush((e.State & DrawItemState.Selected) != 0 ? Theme.selected : Theme.bg))
-                e.Graphics.FillRectangle(brush, area);
-            var img = item.icon;
-            if (img != null)
-            {
-                e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                e.Graphics.DrawImage(img, area.X + 10, area.Y + 8, 26, 26);
-            }
-
-            var tf = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis;
-            TextRenderer.DrawText(e.Graphics, item.name, Theme.regular, new Rectangle(45, area.Y, area.Width - 130, 42), Theme.white, tf);
-            TextRenderer.DrawText(e.Graphics, titles[item.group], Theme.small, new Rectangle(area.Right - 86, area.Y, 75, 42), Theme.muted, tf | TextFormatFlags.Right);
-        };
-        rows.MouseDoubleClick += (s, e) =>
-        {
-            if (e.Button == MouseButtons.Left && rows.IndexFromPoint(e.Location) >= 0)
-                Launch();
-        };
-        Controls.Add(rows);
-        status.SetBounds(19, 405, 498, 40);
-        status.Font = Theme.small;
-        status.ForeColor = Theme.muted;
-        status.TextAlign = ContentAlignment.MiddleLeft;
-        Controls.Add(status);
-        Deactivate += (s, e) =>
-        {
-            if (!preview && Visible)
-                BeginInvoke((Action)(() =>
-                {
-                    if (Visible && Native.GetForegroundWindow() != Handle && !ContainsFocus)
-                        Dismiss();
-                }));
-        };
-        FormClosing += (s, e) =>
-        {
-            if (e.CloseReason == CloseReason.UserClosing)
-            {
-                e.Cancel = true;
-                Dismiss();
-            }
-        };
-    }
-
-    readonly ImeWatcher ime;
     sealed class ImeWatcher : NativeWindow
     {
-        Action<bool> f;
-        public ImeWatcher(Action<bool> f)
+        readonly Action<bool> f;
+        public ImeWatcher(Action<bool> callback)
         {
-            this.f = f;
+            f = callback;
         }
 
         protected override void WndProc(ref Message m)
@@ -339,90 +174,248 @@ sealed class SearchPanel : Form
         }
     }
 
-    void Filter()
+    public void IconsReady()
     {
-        rows.BeginUpdate();
-        rows.Items.Clear();
-        string q = input.Text.Trim();
-        foreach (var e in all)
-            if ((chosen == null || e.group == 1 || e.path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) && (group == 0 || group == e.group) && e.name.IndexOf(q, StringComparison.CurrentCultureIgnoreCase) >= 0)
-                rows.Items.Add(e);
-        if (rows.Items.Count > 0)
-            rows.SelectedIndex = 0;
-        rows.EndUpdate();
-        for (int i = 0; i < 4; i++)
-        {
-            filters[i].BackColor = i == group ? Theme.selected : Theme.bg;
-            filters[i].ForeColor = i == group ? Glass.mint : Theme.muted;
-        }
-
-        status.Text = chosen != null ? "位置 " + (slot + 1) + "    ·    回车或双击替换     Esc 取消" : (rows.Items.Count == 0 ? "没有匹配项" : rows.Items.Count + " 项") + "      ·      ↑ ↓ 选择       回车或双击打开       Esc 收起";
+        if (Visible)
+            Invalidate();
     }
 
-    public void Dismiss()
+    public void SetEntries(List<Entry> list, bool partial = false)
     {
-        Hide();
-        if (chosen != null)
-        {
-            chosen = null;
-            Native.SendMessage(input.Handle, 0x1501, (IntPtr)1, "搜索桌面上的应用和文件");
-        }
-
-        suspended = true;
-        input.Clear();
-        suspended = false;
-        composing = false;
-        group = 0;
-        Filter();
-    }
-
-    public void Pop(Point pos, bool desktopVisible)
-    {
-        Location = pos;
-        icons.Visible = chosen == null;
-        for (int i = 0; i < 4; i++)
-        {
-            filters[i].Visible = chosen == null || i == 0;
-        }
-
-        filters[0].Text = chosen == null ? "全部" : "选择应用";
-        icons.Text = desktopVisible ? "隐藏桌面图标" : "显示桌面图标";
+        all = list;
+        partialScan = partial;
         if (!Visible)
-            Show();
+            return;
+        while (folder.Length > 0 && !all.Exists(e => e.group == 2 && Catalog.Same(e.path, folder)) && trail.Count > 0)
+            Back();
+        Filter(Current == null ? null : Current.path);
+    }
+
+    public void Query(string s)
+    {
+        input.Text = s;
+    }
+
+    public void Category(int i)
+    {
+        group = i;
+        Filter();
+        Shine();
+    }
+
+    public void CommitTest()
+    {
+        if (preview && (chosen != null || IsCabinet && Current != null && Current.group == 2 && !Current.link))
+            Launch();
+    }
+
+    void SetText(string value)
+    {
+        suspended = true;
+        input.Text = value;
+        suspended = false;
+    }
+
+    void Cue()
+    {
+        string hint = chosen != null ? "搜索并替换第 " + (slot + 1) + " 个应用" : !IsCabinet ? "搜索桌面与子文件夹，支持拼音和首字母" : folder.Length > 0 ? "搜索此文件夹及子文件夹" : "在" + Catalog.Labels[cabinet] + "中搜索";
+        input.hint = hint;
+        input.Invalidate();
+    }
+
+    public void Pick(Point location, int n, Action<Entry> action)
+    {
+        Dismiss();
+        chosen = action;
+        slot = n;
+        Present(location);
+    }
+
+    public void Pop(Point pos, bool desktop)
+    {
+        Dismiss();
+        desktopVisible = desktop;
+        Present(pos);
+    }
+
+    public void Cabinet(Point pos, int index)
+    {
+        Dismiss();
+        cabinet = index;
+        Present(pos);
+    }
+
+    void Present(Point pos)
+    {
+        Filter();
+        target = pos;
+        opening = effects && !preview;
+        Location = opening ? new Point(pos.X + (IsCabinet ? 22 : 0), pos.Y - (IsCabinet ? 0 : 7)) : pos;
+        if (!preview)
+            Opacity = opening ? .72 : 1;
+        Show();
+        Cue();
         if (!preview)
         {
             Native.SetForegroundWindow(Handle);
             input.Focus();
             input.SelectAll();
-            Shine();
         }
 
+        started = clock.ElapsedMilliseconds;
+        Shine();
         Update();
     }
 
-    public void CommitTest()
+    public void Dismiss()
     {
-        if (preview && chosen != null)
-            Launch();
+        frames.Stop();
+        Hide();
+        tip.RemoveAll();
+        opening = false;
+        hover = 0;
+        glow = 0;
+        chosen = null;
+        cabinet = -1;
+        folder = "";
+        trail.Clear();
+        group = 0;
+        SetText("");
+        composing = false;
+        results.Clear();
+    }
+
+    bool InScope(Entry e, bool searching)
+    {
+        if (chosen != null)
+            return e.Top && (e.group == 1 || e.path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+        if (IsCabinet)
+        {
+            if (folder.Length == 0)
+                return e.Top && e.Cabinet == cabinet;
+            return searching ? Catalog.Under(e.path, folder) : Catalog.Same(e.Parent, folder);
+        }
+
+        if (group == 6)
+            return memory.recent.Exists(p => Catalog.Same(p, e.path));
+        if (group == 7)
+            return memory.favorites.Contains(e.path);
+        if (!searching && !e.Top)
+            return false;
+        if (group == 1)
+            return e.group == 1 || (e.group == 3 && e.path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+        return group == 0 || group == e.group || (group == 4 && e.Cabinet == 0) || (group == 5 && e.Cabinet == 2);
+    }
+
+    int Rank(Entry e, string query)
+    {
+        if (e.name.Equals(query, StringComparison.OrdinalIgnoreCase))
+            return 0;
+        if (e.name.StartsWith(query, StringComparison.OrdinalIgnoreCase))
+            return 1;
+        if (e.name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
+            return 2;
+        if (e.phonetic == query || e.initials == query)
+            return 3;
+        return 4;
+    }
+
+    int Compare(Entry a, Entry b, string query)
+    {
+        if (!IsCabinet && group == 6)
+            return memory.recent.FindIndex(p => Catalog.Same(p, a.path)).CompareTo(memory.recent.FindIndex(p => Catalog.Same(p, b.path)));
+        int d = memory.favorites.Contains(b.path).CompareTo(memory.favorites.Contains(a.path));
+        if (d != 0)
+            return d;
+        if (IsCabinet)
+        {
+            d = sort == 0 ? a.stamp.CompareTo(b.stamp) : sort == 1 ? StringComparer.CurrentCultureIgnoreCase.Compare(a.name, b.name) : a.size.CompareTo(b.size);
+            if (d != 0)
+                return descending ? -d : d;
+        }
+        else if (query.Length > 0)
+        {
+            d = Rank(a, query).CompareTo(Rank(b, query));
+            if (d != 0)
+                return d;
+            if (a.Top != b.Top)
+                return a.Top ? -1 : 1;
+        }
+
+        d = StringComparer.CurrentCultureIgnoreCase.Compare(a.name, b.name);
+        return d == 0 ? StringComparer.OrdinalIgnoreCase.Compare(a.path, b.path) : d;
+    }
+
+    void Filter(string keep = null)
+    {
+        tip.RemoveAll();
+        hover = 0;
+        notice = "";
+        string q = input.Text.Trim().ToLowerInvariant();
+        var terms = q.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
+        results.Clear();
+        foreach (Entry e in all)
+            if (InScope(e, q.Length > 0) && e.Matches(terms))
+                results.Add(e);
+        results.Sort((a, b) => Compare(a, b, q));
+        selected = keep == null ? 0 : Math.Max(0, results.FindIndex(e => Catalog.Same(e.path, keep)));
+        if (keep == null)
+            first = 0;
+        first = Math.Min(first, Math.Max(0, Count - PageSize));
+        SelectRow(selected);
+        Invalidate();
+    }
+
+    void SelectRow(int index)
+    {
+        selected = Math.Max(0, Math.Min(Count - 1, index));
+        first = Math.Max(0, Math.Min(selected, Math.Max(first, selected - PageSize + 1)));
+        Invalidate();
+    }
+
+    public void Back()
+    {
+        if (trail.Count == 0)
+            return;
+        var last = trail.Pop();
+        folder = last.Item1;
+        SetText(last.Item2);
+        Cue();
+        Filter(last.Item3);
+        Shine();
     }
 
     void Launch()
     {
-        var e = rows.SelectedItem as Entry;
-        if (e == null)
+        var item = Current;
+        if (item == null)
             return;
         if (chosen != null)
         {
-            var callback = chosen;
+            var cb = chosen;
             Dismiss();
-            callback(e);
+            cb(item);
+            return;
+        }
+
+        if (IsCabinet && item.group == 2 && !item.link)
+        {
+            trail.Push(Tuple.Create(folder, input.Text, item.path));
+            folder = item.path;
+            if (!preview)
+                memory.Record(item.path);
+            SetText("");
+            Cue();
+            Filter();
+            Shine();
             return;
         }
 
         try
         {
             Dismiss();
-            Process.Start(new ProcessStartInfo(e.path) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(e.path) });
+            Process.Start(new ProcessStartInfo(item.path) { UseShellExecute = true, WorkingDirectory = item.Parent });
+            memory.Record(item.path);
         }
         catch (Exception ex)
         {
@@ -430,34 +423,152 @@ sealed class SearchPanel : Form
         }
     }
 
+    void ActionOn(Entry item, Action<Entry> action, string success)
+    {
+        if (item == null)
+            return;
+        busy = true;
+        try
+        {
+            action(item);
+            notice = success;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "操作未完成");
+        }
+        finally
+        {
+            busy = false;
+            Invalidate();
+        }
+    }
+
+    void Favorite(Entry item)
+    {
+        if (!memory.favorites.Remove(item.path))
+            memory.favorites.Add(item.path);
+        memory.Save();
+        Filter(item.path);
+        Shine();
+    }
+
+    void More(Point point)
+    {
+        var item = Current;
+        if (item == null || chosen != null)
+            return;
+        tip.RemoveAll();
+        var menu = new ContextMenuStrip
+        {
+            ShowImageMargin = false,
+            Font = Glass.text,
+            BackColor = Theme.selected,
+            ForeColor = Theme.white,
+            Renderer = new DarkMenu()
+        };
+        menu.Items.Add("打开", null, (s, e) => Launch());
+        menu.Items.Add(memory.favorites.Contains(item.path) ? "取消收藏    Ctrl+D" : "收藏并置顶    Ctrl+D", null, (s, e) => Favorite(item));
+        menu.Items.Add("在文件夹中显示", null, (s, e) => ActionOn(item, v =>
+        {
+            FileActions.Reveal(v);
+            Dismiss();
+        }, ""));
+        menu.Items.Add("复制文件或文件夹    Ctrl+C", null, (s, e) => ActionOn(item, FileActions.Copy, "已复制到剪贴板"));
+        menu.Items.Add("复制路径", null, (s, e) => ActionOn(item, v => Clipboard.SetText(v.path), "已复制路径"));
+        if (item.group != 1)
+            menu.Items.Add("重命名                     F2", null, (s, e) => Rename(item));
+        busy = true;
+        menu.Closed += (s, e) =>
+        {
+            busy = false;
+            BeginInvoke((Action)(() =>
+            {
+                menu.Dispose();
+                if (Visible && !busy && !ContainsFocus && Native.GetForegroundWindow() != Handle)
+                    Dismiss();
+            }));
+        };
+        menu.Show(this, point);
+    }
+
+    sealed class DarkMenu : ToolStripProfessionalRenderer
+    {
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            using (var brush = new SolidBrush(e.Item.Selected ? Color.FromArgb(78, 51, 96) : Theme.selected))
+                e.Graphics.FillRectangle(brush, new Rectangle(Point.Empty, e.Item.Size));
+        }
+
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+        }
+    }
+
+    void Rename(Entry item)
+    {
+        if (item != null && item.group != 1)
+            ActionOn(item, v => FileActions.PromptRename(this, v, memory), "");
+    }
+
     protected override bool ProcessCmdKey(ref Message msg, Keys key)
     {
         if (composing)
             return base.ProcessCmdKey(ref msg, key);
-        if (key == Keys.Escape)
+        switch (key)
         {
-            Dismiss();
-            return true;
-        }
+            case Keys.Escape:
+                Dismiss();
+                return true;
+            case Keys.Enter:
+                Launch();
+                return true;
+            case Keys.Up:
+                SelectRow(selected - 1);
+                return true;
+            case Keys.Down:
+                SelectRow(selected + 1);
+                return true;
+            case Keys.PageUp:
+                SelectRow(selected - PageSize);
+                return true;
+            case Keys.PageDown:
+                SelectRow(selected + PageSize);
+                return true;
+            case Keys.Control | Keys.D:
+                if (chosen == null && Current != null)
+                    Favorite(Current);
+                return true;
+            case Keys.Control | Keys.F:
+                input.Focus();
+                input.SelectAll();
+                return true;
+            case Keys.Alt | Keys.Left:
+                Back();
+                return true;
+            case Keys.Back:
+                if (input.TextLength == 0)
+                {
+                    Back();
+                    return true;
+                }
 
-        if (key == Keys.Enter)
-        {
-            Launch();
-            return true;
-        }
+                break;
+            case Keys.Apps:
+                More(new Point(410, RowTop + (selected - first) * RowHeight + 20));
+                return true;
+            case Keys.F2:
+                if (chosen == null)
+                    Rename(Current);
+                return true;
+            case Keys.Control | Keys.C:
+                if (chosen == null && input.SelectionLength == 0)
+                {
+                    ActionOn(Current, FileActions.Copy, "已复制到剪贴板");
+                    return true;
+                }
 
-        if (key == Keys.Up || key == Keys.Down)
-        {
-            if (rows.Items.Count > 0)
-                rows.SelectedIndex = Math.Max(0, Math.Min(rows.Items.Count - 1, rows.SelectedIndex + (key == Keys.Up ? -1 : 1)));
-            return true;
-        }
-
-        if (key == (Keys.Control | Keys.F))
-        {
-            input.Focus();
-            input.SelectAll();
-            return true;
+                break;
         }
 
         return base.ProcessCmdKey(ref msg, key);

@@ -59,6 +59,46 @@ static class Glass
         }
     }
 
+    public static void FileSymbol(Graphics g, int category, int x, int y, Color color, float scale = 1)
+    {
+        var state = g.Save();
+        g.TranslateTransform(x, y);
+        g.ScaleTransform(scale, scale);
+        using (var pen = new Pen(color, 1.45f))
+        {
+            pen.LineJoin = LineJoin.Round;
+            pen.StartCap = pen.EndCap = LineCap.Round;
+            if (category == 0)
+            {
+                g.DrawPolygon(pen, new[] { new Point(3, 1), new Point(13, 1), new Point(19, 7), new Point(19, 21), new Point(3, 21) });
+                g.DrawLines(pen, new[] { new Point(13, 2), new Point(13, 7), new Point(18, 7) });
+                g.DrawLine(pen, 7, 11, 15, 11);
+                g.DrawLine(pen, 7, 15, 12, 15);
+            }
+            else if (category == 1)
+            {
+                g.DrawPolygon(pen, new[] { new Point(1, 4), new Point(8, 4), new Point(11, 7), new Point(21, 7), new Point(21, 19), new Point(1, 19) });
+                g.DrawLine(pen, 2, 10, 20, 10);
+            }
+            else if (category == 2)
+            {
+                using (var box = Theme.Round(new Rectangle(2, 2, 18, 18), 6))
+                    g.DrawPath(pen, box);
+                for (int i = 0; i < 4; i++)
+                    g.DrawLine(pen, 9 + (i % 2) * 2, 4 + i * 2, 11 + (i % 2) * 2, 4 + i * 2);
+                g.DrawRectangle(pen, 9, 13, 4, 4);
+            }
+            else
+            {
+                for (int i = 0; i < 4; i++)
+                    using (var tile = Theme.Round(new Rectangle(2 + (i % 2) * 11, 2 + (i / 2) * 11, 7, 7), 4))
+                        g.DrawPath(pen, tile);
+            }
+        }
+
+        g.Restore(state);
+    }
+
     public static void Dot(Graphics g, int x, int y, int d, Color fill)
     {
         using (var b = new SolidBrush(fill))
@@ -180,7 +220,7 @@ static class Glass
             }
 
             g.Restore(beforeIcon);
-            Text(g, "搜索应用和文件", text, bright, 56 + (int)(4 * glow), 0, 260, 58);
+            Text(g, "搜索应用、文件和文件夹", text, bright, 56 + (int)(4 * glow), 0, 260, 58);
             int x = 399;
             foreach (string key in new[]
             {

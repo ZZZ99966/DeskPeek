@@ -175,6 +175,35 @@ sealed class DesktopWidgets : IDisposable
         }
     }
 
+    readonly Timer paging = new Timer
+    {
+        Interval = 15
+    };
+    readonly Stopwatch turn = new Stopwatch();
+    float from;
+    int page;
+    void Page(int target)
+    {
+        if (animate || !center.expanded || page == target)
+            return;
+        if (picker.Visible)
+            picker.Dismiss();
+        from = center.toolsPage;
+        page = target;
+        turn.Restart();
+        paging.Start();
+        PageFrame();
+    }
+
+    void PageFrame()
+    {
+        double t = effectsOn ? Math.Min(1, turn.ElapsedMilliseconds / 245d) : 1;
+        center.toolsPage = (float)(page + (from - page) * Math.Pow(1 - t, 3));
+        if (t >= 1)
+            paging.Stop();
+        DrawSide();
+    }
+
     public DesktopWidgets(Control c, Action search, Action context, SearchPanel selector)
     {
         picker = selector;
@@ -219,6 +248,15 @@ sealed class DesktopWidgets : IDisposable
                 open();
         };
         bar.right = p => menu();
+        paging.Tick += (s, e) => PageFrame();
+        side.wheel = (p, delta) =>
+        {
+            var corner = Corner;
+            p.Offset(-corner.X, -corner.Y);
+            int zone = center.At(p);
+            if (zone >= 27 || zone <= -2)
+                Page(delta < 0 ? 1 : 0);
+        };
         side.cancel = () =>
         {
             center.fx.hold = -1;
@@ -226,6 +264,8 @@ sealed class DesktopWidgets : IDisposable
         };
         side.down = p =>
         {
+            if (picker.Visible)
+                picker.Dismiss();
             press = p;
             hit = center.At(p);
             center.fx.hold = hit;
@@ -253,7 +293,7 @@ sealed class DesktopWidgets : IDisposable
         };
         side.leave = () =>
         {
-            if (center.hover >= 1)
+            if (center.hover != -1)
             {
                 center.hover = -1;
                 center.fx.target = -1;
@@ -283,8 +323,31 @@ sealed class DesktopWidgets : IDisposable
                 }
             }
 
+            if ((hit >= 27 || hit <= -2) && Math.Abs(p.X - press.X) > 35)
+            {
+                Page(p.X < press.X ? 1 : 0);
+                return;
+            }
+
             if (hit != center.At(p))
                 return;
+            if (hit <= -2)
+            {
+                Page(hit == -2 ? 0 : 1);
+                return;
+            }
+
+            if (hit >= 27)
+            {
+                if (paging.Enabled)
+                    return;
+                if (page == 0)
+                {
+                    picker.Cabinet(new Point(Math.Max(Area.Left, Corner.X - Theme.W - 12), Area.Bottom - 10 - SearchPanel.PanelHeight), hit - 27);
+                    return;
+                }
+            }
+
             if (hit >= 18)
             {
                 Jump.Go(hit, center.media, items);
@@ -430,6 +493,10 @@ sealed class DesktopWidgets : IDisposable
     public void Entries(List<Entry> list)
     {
         items = list;
+        Array.Clear(center.counts, 0, 4);
+        foreach (var file in list)
+            if (file.Cabinet >= 0)
+                center.counts[file.Cabinet]++;
         if (Array.TrueForAll(center.names, String.IsNullOrEmpty))
         {
             int slot = 0;
@@ -508,6 +575,8 @@ sealed class DesktopWidgets : IDisposable
 
     public void Place(IntPtr parent)
     {
+        if (parent == IntPtr.Zero && picker.IsCabinet && picker.Visible)
+            picker.Dismiss();
         this.parent = parent;
         var a = Area;
         location = new Point(Math.Max(a.Left + 6, Math.Min(a.Left + (a.Width - Theme.W) / 2, Corner.X - Theme.W - 16)), a.Top + (int)(a.Height * .225));
@@ -530,8 +599,8 @@ sealed class DesktopWidgets : IDisposable
     {
         var a = Area;
         var pos = location;
-        if (pos.Y + 447 > a.Bottom)
-            pos.Y = Math.Max(a.Top, pos.Y + Theme.H - 447);
+        if (pos.Y + SearchPanel.PanelHeight > a.Bottom)
+            pos.Y = Math.Max(a.Top, pos.Y + Theme.H - SearchPanel.PanelHeight);
         if (center.expanded && pos.X + Theme.W > Corner.X && pos.Y < Corner.Y + center.Height)
             pos.X = Math.Max(a.Left, Corner.X - Theme.W - 10);
         return pos;
@@ -626,6 +695,7 @@ sealed class DesktopWidgets : IDisposable
 
     public void Dispose()
     {
+        paging.Dispose();
         ticker.Dispose();
         slide.Dispose();
         animation.Dispose();

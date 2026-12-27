@@ -31,9 +31,11 @@ sealed class DeskPeek : Form
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly ToolStripMenuItem login = new ToolStripMenuItem("登录时启动");
     List<Entry> entries = new List<Entry>();
-    bool keyI, keyO, iconsVisible, quitting;
+    bool keyI, keyO, iconsVisible, scanning, rescan;
+    volatile bool quitting;
+    List<Entry> tree = new List<Entry>();
     Point location;
-    int revision;
+    volatile int revision;
     public DeskPeek()
     {
         Text = Title;
@@ -128,7 +130,7 @@ sealed class DeskPeek : Form
                 Toggle();
             if (m.WParam.ToInt32() == 2)
             {
-                if (panel.Visible && panel.ContainsFocus)
+                if (panel.Visible && panel.ContainsFocus && !panel.IsCabinet)
                     panel.Dismiss();
                 else
                     Open();
@@ -154,37 +156,59 @@ sealed class DeskPeek : Form
 
     void Scan()
     {
-        var next = new List<Entry>();
-        foreach (string dir in dirs)
+        if (scanning)
         {
-            try
-            {
-                foreach (var item in new DirectoryInfo(dir).EnumerateFileSystemInfos())
-                {
-                    if ((item.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0)
-                        continue;
-                    bool folder = (item.Attributes & FileAttributes.Directory) != 0;
-                    string ext = item.Extension.ToLowerInvariant();
-                    int type = folder ? 2 : (ext == ".lnk" || ext == ".url") ? 1 : 3;
-                    long stamp = item.LastWriteTimeUtc.Ticks;
-                    var match = entries.Find(a => a.path == item.FullName && a.stamp == stamp);
-                    next.Add(match ?? new Entry { group = type, path = item.FullName, name = type == 1 ? Path.GetFileNameWithoutExtension(item.Name) : item.Name, stamp = stamp });
-                }
-            }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
+            rescan = true;
+            return;
         }
 
+        scanning = true;
+        var previous = tree;
+        System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+        {
+            var catalog = new Catalog();
+            try
+            {
+                catalog.Scan(dirs, previous, () => quitting);
+            }
+            catch (Exception)
+            {
+                catalog.partialScan = true;
+            }
+
+            if (quitting)
+                return;
+            try
+            {
+                BeginInvoke((Action)(() =>
+                {
+                    scanning = false;
+                    if (quitting)
+                        return;
+                    Publish(catalog);
+                    if (rescan)
+                    {
+                        rescan = false;
+                        Scan();
+                    }
+                }));
+            }
+            catch (InvalidOperationException)
+            {
+            }
+        });
+    }
+
+    void Publish(Catalog catalog)
+    {
+        tree = catalog.items;
+        var next = tree.FindAll(item => item.Top);
         next.Sort((a, b) => StringComparer.CurrentCultureIgnoreCase.Compare(a.name, b.name));
         foreach (var old in entries)
             if (!next.Contains(old) && old.icon != null)
                 old.icon.Dispose();
         entries = next;
-        panel.SetEntries(entries);
+        panel.SetEntries(tree, catalog.partialScan);
         glass.Entries(entries);
         int version = ++revision;
         var loader = new System.Threading.Thread(() =>
@@ -234,7 +258,8 @@ sealed class DeskPeek : Form
             {
                 var watcher = new FileSystemWatcher(path)
                 {
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Attributes | NotifyFilters.LastWrite,
+                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Attributes | NotifyFilters.LastWrite | NotifyFilters.Size,
+                    IncludeSubdirectories = true,
                     SynchronizingObject = this
                 };
                 watcher.Created += QueueRefresh;
@@ -344,7 +369,7 @@ sealed class DeskPeek : Form
             for (int y = 0; y < center.Height; y += 2)
                 for (int x = 0; x < Center.Width; x += 2)
                     hits.Add(center.At(new Point(x, y)));
-            if (hits.Count != 28 || sum != 3)
+            if (hits.Count != 30 || sum != 3)
                 return 6;
             using (var b = center.Draw(149))
                 if (b.Height != center.Height)

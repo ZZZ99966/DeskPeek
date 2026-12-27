@@ -42,6 +42,7 @@ sealed class Pane : NativeWindow, IDisposable
 
     public Action<Point> down, move, up, right;
     public Action leave, cancel;
+    public Action<Point, int> wheel;
     public bool held, tracking;
     public Point origin;
     string caption;
@@ -180,6 +181,10 @@ sealed class Pane : NativeWindow, IDisposable
                 return;
             case 33:
                 m.Result = (IntPtr)3;
+                return;
+            case 0x20A:
+                if (wheel != null)
+                    wheel(new Point(p.X, p.Y), (short)(m.WParam.ToInt64() >> 16));
                 return;
             case 0x201:
                 held = true;

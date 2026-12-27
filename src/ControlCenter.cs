@@ -179,6 +179,8 @@ sealed class Center
             return x < 168 ? 24 : 25;
         if (y < 932)
             return 26;
+        if (y >= 1003)
+            return x < 168 ? -2 : -3;
         return 27 + Math.Max(0, Math.Min(3, (x - 16) / 76));
     }
 
@@ -405,30 +407,59 @@ sealed class Center
             Glass.Rect(g, 34 + i * 5, 886, 3, 13, 1, i >= ratio * 54 ? White(40) : i + 1 >= ratio * 54 ? accent : White(184));
     }
 
+    public int[] counts = new int[4];
+    public float toolsPage;
     void Tools(Graphics g)
     {
-        string[] icons =
+        var state = g.Save();
+        g.SetClip(new Rectangle(12, 932, 312, 73), CombineMode.Intersect);
+        int shift = (int)Math.Round(toolsPage * 320);
+        if (shift < 320)
+            ToolRow(g, false, -shift);
+        if (shift > 0)
+            ToolRow(g, true, 320 - shift);
+        g.Restore(state);
+        Glass.Dot(g, 154, 1011, 5, White(95));
+        Glass.Dot(g, 177, 1011, 5, White(95));
+        Glass.Rect(g, 148 + (int)(23 * toolsPage), 1011, 17, 5, 3, accent);
+    }
+
+    static readonly Font badge = new Font("Segoe UI Semibold", 11, GraphicsUnit.Pixel);
+    void ToolRow(Graphics g, bool tools, int offset)
+    {
+        string[] icons = new[]
         {
             "\uE896",
             "\uE8EF",
             "\uE74D",
             "\uE713"
         };
-        string[] labels =
+        string[] labels = tools ? new[]
         {
             "下载",
             "计算器",
             "回收站",
             "设置"
-        };
+        }
+
+        : Catalog.Labels;
         for (int i = 0; i < 4; i++)
         {
-            int x = 16 + i * 76;
+            int x = 16 + i * 76 + offset;
             bool over = hover == 27 + i;
-            if (over)
-                Glass.Rect(g, x + 5, 937, 66, 72, 18, A(24));
-            T(g, icons[i], symbols, over ? accent : light, x, 945 - (int)(3 * fx.hover[27 + i]) + (int)(3 * fx.pressure[27 + i]), 76, 30, 1);
-            T(g, labels[i], Glass.small, over ? accent : gray, x, 977, 76, 24, 1);
+            int y = 941 - (int)(3 * fx.hover[27 + i]) + (int)(3 * fx.pressure[27 + i]);
+            if (tools)
+                T(g, icons[i], symbols, over ? accent : light, x, y, 76, 30, 1);
+            else
+                Glass.FileSymbol(g, i, x + 20, y + 4, over ? accent : light);
+            if (!tools)
+            {
+                int w = counts[i] < 10 ? 16 : counts[i] < 100 ? 21 : 29;
+                Glass.Rect(g, x + 45, y - 1, w, 16, 8, Color.FromArgb(255, 62, 44, 74), 17);
+                T(g, counts[i] > 999 ? "999+" : counts[i].ToString(), badge, Color.FromArgb(232, 180, 255), x + 45, y - 2, w, 17, 1);
+            }
+
+            T(g, labels[i], Glass.small, over ? accent : gray, x, 973, 76, 24, 1);
         }
     }
 
