@@ -64,7 +64,7 @@ class CabinetTests
     }
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         Native.SetProcessDPIAware();
         Application.EnableVisualStyles();
@@ -116,6 +116,21 @@ class CabinetTests
             foreach (Entry a in items)
                 if (a.Top && a.group != 1)
                     a.icon = Native.ReadIcon(a.path);
+            var doc = items.Find(e => e.name == names[1]);
+            DragTests.Payloads(note, folder, items.Find(e => e.group == 1), doc);
+            if (Array.IndexOf(args, "--ole") >= 0)
+            {
+                using (var real = new SearchPanel(() =>
+                {
+                }, state))
+                {
+                    real.SetEntries(items);
+                    DragTests.RoundTrip(real, doc, true, false, Path.Combine(root, "out1.docx"));
+                    DragTests.RoundTrip(real, note, false, false, Path.Combine(root, "out2.docx"));
+                    DragTests.RoundTrip(real, note, false, true, Path.Combine(root, "cancel.docx"));
+                }
+            }
+
             using (var p = new SearchPanel(() =>
             {
             }, state))

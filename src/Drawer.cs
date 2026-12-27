@@ -65,6 +65,13 @@ sealed partial class SearchPanel
     void Frame()
     {
         long now = clock.ElapsedMilliseconds;
+        if (Dragging)
+        {
+            DragFrame(now);
+            return;
+        }
+
+        bool activePress = PressFrame(now);
         if (opening)
         {
             double r = Math.Pow(1 - Math.Min(1, (now - started) / 210d), 4);
@@ -74,7 +81,7 @@ sealed partial class SearchPanel
         }
 
         glow = (float)(1 - Math.Pow(1 - Math.Min(1, (now - hovered) / 140d), 3));
-        if (!opening && now - flash >= 330 && glow >= 1)
+        if (!activePress && !opening && now - flash >= 330 && glow >= 1)
             frames.Stop();
         Invalidate();
     }
@@ -117,6 +124,17 @@ sealed partial class SearchPanel
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (Dragging)
+            return;
+        if (pressed != null)
+        {
+            if ((e.Button & MouseButtons.Left) == 0 || !Capture)
+                Disarm();
+            else if (!threshold.Contains(PointToScreen(e.Location)))
+                StartDrag();
+            return;
+        }
+
         int id = Hit(e.Location);
         if (hover == id)
             return;
@@ -147,6 +165,8 @@ sealed partial class SearchPanel
 
     protected override void OnMouseWheel(MouseEventArgs e)
     {
+        if (Dragging || pressed != null)
+            return;
         int next = Math.Max(0, Math.Min(Count - PageSize, first - Math.Sign(e.Delta) * 3));
         first = next;
         tip.RemoveAll();
@@ -158,6 +178,14 @@ sealed partial class SearchPanel
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
+        if (Dragging)
+            return;
+        if (pressed != null)
+        {
+            Disarm();
+            return;
+        }
+
         int hit = Hit(e.Location);
         if ((e.Button == MouseButtons.Right && hit >= 30 || e.Button == MouseButtons.Left && hit >= 40) && selected == first + hit % 10)
             More(e.Location);
@@ -166,12 +194,17 @@ sealed partial class SearchPanel
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
+        if (Dragging)
+            return;
+        Disarm();
         int id = Hit(e.Location);
         if (id >= 30)
         {
             SelectRow(first + id % 10);
             if (e.Button == MouseButtons.Left && id < 40 && e.Clicks == 2)
                 Launch();
+            else if (e.Button == MouseButtons.Left && id < 40 && e.Clicks == 1)
+                Arm(Current, e.Location);
             return;
         }
 
@@ -271,8 +304,19 @@ sealed partial class SearchPanel
         var item = results[first + n];
         int y = RowTop + n * RowHeight;
         bool active = first + n == selected, over = hover == 30 + n || hover == 40 + n, pin = memory.favorites.Contains(item.path);
+        GraphicsState prior = null;
+        if (active && pressure > 0)
+        {
+            prior = g.Save();
+            g.TranslateTransform(264, y + 26);
+            g.ScaleTransform(1 - .012f * pressure, 1 - .024f * pressure);
+            g.TranslateTransform(-264, -y - 26);
+        }
+
         if (active || over)
             Glass.Rect(g, 14, y + 1, 495, 51, 14, active ? Color.FromArgb(46, 39, 54) : Glass.W((int)(15 * glow)), active ? 17 : 0);
+        if (prior != null)
+            DrawPress(g, y);
         if (active)
             Glass.Rect(g, 15, y + 18, 3, 17, 2, Glass.mint);
         int shift = over ? (int)(2 * glow) : 0;
@@ -303,6 +347,9 @@ sealed partial class SearchPanel
                 Glass.Rect(g, 467, y + 11, 32, 32, 10, Glass.W(19));
             Glass.Text(g, "\uE712", Glass.glyph, hover == 40 + n ? Glass.mint : Glass.quiet, 466, y + 10, 34, 33, 1);
         }
+
+        if (prior != null)
+            g.Restore(prior);
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -332,9 +379,11 @@ sealed partial class SearchPanel
         }
 
         Glass.Line(g, Glass.W(23), 1, 20, 496, 508, 496);
-        string help = chosen != null ? "回车替换    ·    Esc 取消" : IsCabinet ? (folder.Length > 0 ? "退格返回    ·    双击打开    ·    右键更多" : "双击打开    ·    右键更多    ·    Esc 收起") : "↑ ↓ 选择    ·    回车打开    ·    Esc 收起";
+        string help = chosen != null ? "回车替换    ·    Esc 取消" : IsCabinet ? (folder.Length > 0 ? "退格返回    ·    拖出复制    ·    右键更多" : "双击打开    ·    拖出复制    ·    右键更多") : "回车打开    ·    拖出复制    ·    Esc 收起";
         if (Count == 0 && input.TextLength > 0)
             help = "试试缩短关键词或切换分类";
+        if (pressed != null || Dragging)
+            help = "拖至目标窗口复制    ·    Esc 取消";
         if (partialScan)
             help = "部分目录未能索引";
         Glass.Text(g, Count + " 项", Glass.small, violet, 23, 498, 69, 39);

@@ -269,6 +269,9 @@ sealed partial class SearchPanel : Form
 
     public void Dismiss()
     {
+        Disarm();
+        restoring = false;
+        pressure = 0;
         frames.Stop();
         Hide();
         tip.RemoveAll();
@@ -513,6 +516,14 @@ sealed partial class SearchPanel : Form
 
     protected override bool ProcessCmdKey(ref Message msg, Keys key)
     {
+        if (Dragging)
+            return base.ProcessCmdKey(ref msg, key);
+        if (key == Keys.Escape && pressed != null)
+        {
+            Disarm();
+            return true;
+        }
+
         if (composing)
             return base.ProcessCmdKey(ref msg, key);
         switch (key)

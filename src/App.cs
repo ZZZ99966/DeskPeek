@@ -124,6 +124,8 @@ sealed class DeskPeek : Form
             return;
         }
 
+        if (panel != null && panel.Dragging && (m.Msg == 0x312 || m.Msg == PopMessage))
+            return;
         if (m.Msg == 0x312)
         {
             if (m.WParam.ToInt32() == 1)

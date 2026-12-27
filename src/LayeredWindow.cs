@@ -107,32 +107,34 @@ sealed class Pane : NativeWindow, IDisposable
         Native.SetWindowPos(Handle, IntPtr.Zero, pt.X, pt.Y, art.Width, art.Height, 0x50);
     }
 
+    internal static bool Upload(IntPtr handle, Bitmap art, byte opacity)
+    {
+        var dc = CreateCompatibleDC(IntPtr.Zero);
+        var bmp = art.GetHbitmap(Color.FromArgb(0));
+        var old = SelectObject(dc, bmp);
+        var origin0 = Point.Empty;
+        var size = art.Size;
+        var blend = new Blend
+        {
+            alpha = opacity,
+            format = 1
+        };
+        try
+        {
+            return UpdateLayeredWindow(handle, IntPtr.Zero, IntPtr.Zero, ref size, dc, ref origin0, 0, ref blend, 2);
+        }
+        finally
+        {
+            SelectObject(dc, old);
+            DeleteObject(bmp);
+            DeleteDC(dc);
+        }
+    }
+
     void Paint()
     {
         if (!fallback)
-        {
-            var dc = CreateCompatibleDC(IntPtr.Zero);
-            var bmp = art.GetHbitmap(Color.FromArgb(0));
-            var old = SelectObject(dc, bmp);
-            var origin0 = Point.Empty;
-            var size = art.Size;
-            var blend = new Blend
-            {
-                alpha = 255,
-                format = 1
-            };
-            try
-            {
-                fallback = !UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, ref size, dc, ref origin0, 0, ref blend, 2);
-            }
-            finally
-            {
-                SelectObject(dc, old);
-                DeleteObject(bmp);
-                DeleteDC(dc);
-            }
-        }
-
+            fallback = !Upload(Handle, art, 255);
         if (fallback)
         {
             SetWindowLong(Handle, -20, 0x08000080);
