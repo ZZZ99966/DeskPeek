@@ -286,11 +286,32 @@ sealed partial class SearchPanel
         int x = 22 + (int)(484 * f);
         if (f < 1 && effects && !preview)
         {
-            for (int i = -75; i < 75; i++)
+            var st = g.Save();
+            g.SetClip(new Rectangle(20, 54, 488, 6));
+            var tone = Color.FromArgb((int)(190 * Math.Sin(f * Math.PI)), Glass.mint);
+            var edge = Color.FromArgb(0, Glass.mint);
+            using (var beam = new LinearGradientBrush(new Point(x - 75, 57), new Point(x + 75, 57), edge, tone))
             {
-                if (x + i > 20 && x + i < 508)
-                    Glass.Line(g, Color.FromArgb((int)(190 * Math.Sin(f * Math.PI) * (1 - Math.Abs(i) / 75d)), Glass.mint), 1.4f, x + i, 57, x + i + 1, 57);
+                beam.InterpolationColors = new ColorBlend
+                {
+                    Positions = new[]
+                    {
+                        0f,
+                        .5f,
+                        1f
+                    },
+                    Colors = new[]
+                    {
+                        edge,
+                        tone,
+                        edge
+                    }
+                };
+                using (var pen = new Pen(beam, 1.5f))
+                    g.DrawLine(pen, x - 75, 57, x + 75, 57);
             }
+
+            g.Restore(st);
         }
 
         if (IsCabinet)

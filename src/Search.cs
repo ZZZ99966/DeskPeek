@@ -15,10 +15,7 @@ sealed partial class SearchPanel : Form
     readonly ImeWatcher ime;
     readonly Action toggle;
     readonly FileMemory memory;
-    readonly Timer frames = new Timer
-    {
-        Interval = 15
-    };
+    readonly FrameTimer frames = new FrameTimer();
     readonly Stopwatch clock = Stopwatch.StartNew();
     readonly Stack<Tuple<string, string, string>> trail = new Stack<Tuple<string, string, string>>();
     List<Entry> all = new List<Entry>();

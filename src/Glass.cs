@@ -123,8 +123,15 @@ static class Glass
     public static Bitmap Search(int alpha, float glow = 0, float press = 0, double phase = 0)
     {
         var b = Canvas(Theme.W + 2 * Aurora.Pad, Theme.H + 2 * Aurora.Pad);
+        PaintSearch(b, alpha, glow, press, phase);
+        return b;
+    }
+
+    public static void PaintSearch(Bitmap b, int alpha, float glow, float press, double phase)
+    {
         using (var g = G(b))
         {
+            g.Clear(Color.Transparent);
             g.TranslateTransform(Aurora.Pad, Aurora.Pad);
             Aurora.SearchRim(g, alpha, phase, glow, press);
             var beforeIcon = g.Save();
@@ -157,7 +164,5 @@ static class Glass
                 x += w + 5;
             }
         }
-
-        return b;
     }
 }

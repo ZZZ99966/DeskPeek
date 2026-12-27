@@ -13,16 +13,37 @@ sealed class Verse
     public string text, translation;
     public List<double> times;
     public List<int> spans;
-    public double Progress(double time)
+    public double Progress(double time, double end = double.NaN)
     {
-        if (times == null || times.Count < 2 || text.Length == 0)
-            return -1;
-        int i = times.FindLastIndex(x => x <= time);
-        if (i < 0)
+        if (text.Length == 0 || time < at)
             return 0;
-        if (i == times.Count - 1)
+        if (double.IsNaN(end) || end <= at)
+            end = at + 4;
+        if (time >= end)
             return 1;
-        return (spans[i] + (spans[i + 1] - spans[i]) * (time - times[i]) / Math.Max(.01, times[i + 1] - times[i])) / text.Length;
+        if (times != null && times.Count > 0 && spans != null && spans.Count == times.Count)
+        {
+            int i = times.FindLastIndex(x => x <= time);
+            if (i < 0)
+                return 0;
+            bool more = i + 1 < times.Count;
+            double t0 = times[i], t1 = more ? times[i + 1] : end;
+            double a = spans[i], b = more ? spans[i + 1] : text.Length;
+            if (t1 > t0 && a >= 0 && a <= b && b <= text.Length)
+                return Math.Min(1, (a + (b - a) * Math.Min(1, (time - t0) / (t1 - t0))) / text.Length);
+        }
+
+        return Math.Min(1, Math.Max(0, (time - at) / (end - at)));
+    }
+
+    public static double Finish(List<Verse> lines, int index, double length)
+    {
+        var v = lines[index];
+        if (index + 1 < lines.Count)
+            return lines[index + 1].at;
+        if (length > v.at)
+            return length;
+        return v.at + 4;
     }
 }
 

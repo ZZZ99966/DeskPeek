@@ -10,14 +10,10 @@ using System.Runtime.InteropServices;
 sealed partial class DesktopWidgets : IDisposable
 {
     readonly Spectrum analyzer = new Spectrum();
-    readonly Timer animation = new Timer
-    {
-        Interval = 28
-    };
+    readonly FrameTimer animation = new FrameTimer();
     readonly Stopwatch animationClock = Stopwatch.StartNew();
     long lastTick, lastProbe;
     bool spectrumOn = true, effectsOn = true, canSee;
-    Bitmap underlay;
     [DllImport("user32.dll")]
     static extern IntPtr WindowFromPoint(Point xy);
     bool Exposed()
@@ -46,12 +42,12 @@ sealed partial class DesktopWidgets : IDisposable
     void Kick()
     {
         if (animation.Enabled && animation.Interval > 32)
-            animation.Interval = 25;
+            animation.Interval = 0;
         if (!animation.Enabled)
         {
             lastTick = animationClock.ElapsedMilliseconds - 18;
             lastProbe = -1000;
-            animation.Interval = 25;
+            animation.Interval = 0;
             animation.Start();
         }
     }
@@ -59,7 +55,7 @@ sealed partial class DesktopWidgets : IDisposable
     void Animate()
     {
         long now = animationClock.ElapsedMilliseconds;
-        double dt = Math.Min(48, Math.Max(8, now - lastTick));
+        double dt = Math.Min(48, Math.Max(1, now - lastTick));
         lastTick = now;
         if (resting || animate || parent == IntPtr.Zero)
         {
@@ -84,13 +80,12 @@ sealed partial class DesktopWidgets : IDisposable
             DrawBar();
         if (redraw)
         {
-            if (center.expanded && side.Handle != IntPtr.Zero && underlay != null && !fx.feedbackChanged)
-                side.Flow(center, underlay);
-            else
-                DrawSide();
+            paintSide = true;
+            if (lastHover != center.hover || lastMotion != MotionKey())
+                rebuild = true;
         }
 
-        int next = live ? 30 : 25;
+        int next = 0;
         if (fx.Settled && fx.hold < 0 && !fx.press)
         {
             if (!requested)
@@ -144,6 +139,28 @@ sealed partial class DesktopWidgets : IDisposable
         };
         strip.Items.Add(sound);
         strip.Items.Add(effects);
+        var rate = new ToolStripMenuItem("动画帧率");
+        foreach (int choice in new[]
+        {
+            120,
+            0,
+            60
+        }
+
+        )
+        {
+            var option = new ToolStripMenuItem(choice == 0 ? "匹配屏幕  ·  " + FrameTimer.Automatic + " FPS" : choice + " FPS");
+            option.Click += (s, e) =>
+            {
+                FrameTimer.Preference = choice;
+                Save();
+                Kick();
+            };
+            rate.DropDownOpening += (s, e) => option.Checked = FrameTimer.Preference == choice;
+            rate.DropDownItems.Add(option);
+        }
+
+        strip.Items.Add(rate);
     }
 
     readonly Control host;
@@ -154,10 +171,8 @@ sealed partial class DesktopWidgets : IDisposable
     readonly Timer ticker = new Timer
     {
         Interval = 1000
-    }, slide = new Timer
-    {
-        Interval = 15
     };
+    readonly FrameTimer slide = new FrameTimer();
     readonly Stopwatch watch = new Stopwatch();
     readonly SearchPanel picker;
     List<Entry> items = new List<Entry>();
@@ -187,10 +202,7 @@ sealed partial class DesktopWidgets : IDisposable
         }
     }
 
-    readonly Timer paging = new Timer
-    {
-        Interval = 15
-    };
+    readonly FrameTimer paging = new FrameTimer();
     readonly Stopwatch turn = new Stopwatch();
     float from;
     int page;
@@ -213,7 +225,9 @@ sealed partial class DesktopWidgets : IDisposable
         center.toolsPage = (float)(page + (from - page) * Math.Pow(1 - t, 3));
         if (t >= 1)
             paging.Stop();
-        DrawSide();
+        toolsDirty = paintSide = true;
+        if (!FrameTimer.InFrame)
+            Flush();
     }
 
     public DesktopWidgets(Control c, Action search, Action context, SearchPanel selector)
@@ -225,6 +239,7 @@ sealed partial class DesktopWidgets : IDisposable
         center.media = new Music(c, PlayState);
         Load();
         InitializeStudio();
+        FrameTimer.Present += Flush;
         DrawBar();
         drift.Tick += (s, e) => Drift();
         animation.Tick += (sender, args) => Animate();
@@ -566,6 +581,9 @@ sealed partial class DesktopWidgets : IDisposable
             {
                 spectrumOn = a[12] == "1";
                 effectsOn = a[13] == "1";
+                int mode;
+                if (a.Length >= 15 && int.TryParse(a[14], out mode))
+                    FrameTimer.Preference = mode;
             }
 
             level = Math.Max(0, Math.Min(2, int.Parse(a[2])));
@@ -591,6 +609,8 @@ sealed partial class DesktopWidgets : IDisposable
             a.AddRange(center.game ? studio.Leisure : center.names);
             a.Add(spectrumOn ? "1" : "0");
             a.Add(effectsOn ? "1" : "0");
+            if (FrameTimer.Preference != 120)
+                a.Add(FrameTimer.Preference.ToString());
             File.WriteAllLines(file, a.ToArray());
         }
         catch (IOException)
@@ -666,22 +686,26 @@ sealed partial class DesktopWidgets : IDisposable
             DrawSide();
     }
 
-    readonly Timer drift = new Timer
-    {
-        Interval = 75
-    };
+    readonly FrameTimer drift = new FrameTimer();
     Bitmap controls;
     long lastVisibility;
     bool seeSide, seeBar;
     void DrawBar()
     {
+        if (FrameTimer.InFrame)
+        {
+            paintBar = true;
+            return;
+        }
+
         if (progress.Enabled)
         {
             DrawProgress();
             return;
         }
 
-        bar.Set(Glass.Search(Alpha, center.fx.search, center.fx.click, center.phase));
+        Glass.PaintSearch(bar.Surface(Theme.W + 2 * Aurora.Pad, Theme.H + 2 * Aurora.Pad), Alpha, center.fx.search, center.fx.click, center.phase);
+        bar.Present();
     }
 
     bool VisibleAt(Pane pane, Point pt, int dx, int dy)
@@ -692,7 +716,7 @@ sealed partial class DesktopWidgets : IDisposable
 
     void Drift()
     {
-        if (resting || !effectsOn || animate || parent == IntPtr.Zero || paging.Enabled)
+        if (resting || !effectsOn || animate || parent == IntPtr.Zero)
             return;
         long now = animationClock.ElapsedMilliseconds;
         if (now - lastVisibility >= 360 || lastVisibility == 0)
@@ -700,7 +724,7 @@ sealed partial class DesktopWidgets : IDisposable
             lastVisibility = now;
             seeBar = VisibleAt(bar, location, Theme.W / 2, Theme.H / 2);
             seeSide = VisibleAt(side, Corner, 134, 40) || (center.expanded && (VisibleAt(side, Corner, 166, center.Height * 290 / Center.Full) || VisibleAt(side, Corner, 205, center.Height * 784 / Center.Full)));
-            drift.Interval = seeBar || seeSide ? 75 : 410;
+            drift.Interval = seeBar || seeSide ? 0 : 320;
         }
 
         if (!seeBar && !seeSide)
@@ -709,37 +733,111 @@ sealed partial class DesktopWidgets : IDisposable
         if (seeBar)
             DrawBar();
         if (seeSide && controls != null)
+            paintSide = true;
+    }
+
+    readonly LightField field = new LightField();
+    bool paintBar, paintSide, rebuild, tabsDirty, toolsDirty;
+    int lastHover = -1, lastMotion;
+    int MotionKey()
+    {
+        int value = 0;
+        for (int i = 2; i < 36; i++)
+        {
+            float h = center.fx.hover[i], p = center.fx.pressure[i];
+            if (h == 0 && p == 0)
+                continue;
+            if (i <= 4 || i >= 10 && i <= 17 || i >= 27 && i <= 30)
+                value = unchecked(value * 31 + i * 10 + (int)(3 * h) - (int)(3 * p));
+            if (i >= 33)
+                value = unchecked(value * 31 + i * 10 + (int)(4 * h) - (int)(2 * p));
+        }
+
+        return value;
+    }
+
+    void Flush()
+    {
+        if (paintBar)
+        {
+            paintBar = false;
+            DrawBar();
+        }
+
+        if (animate)
+            return;
+        if (rebuild)
+        {
+            rebuild = false;
+            DrawSide();
+            return;
+        }
+
+        if (paintSide && controls != null)
             Compose();
     }
 
-    // Static text and icons stay cached while the light moves. The faster audio
-    // path restores just the narrow strip under the waveform from this snapshot.
     void Compose()
     {
-        if (underlay == null || underlay.Size != controls.Size)
+        paintSide = false;
+        if (center.expanded)
         {
-            if (underlay != null)
-                underlay.Dispose();
-            underlay = Glass.Canvas(controls.Width, controls.Height);
+            if (tabsDirty)
+                center.RepaintStrip(controls, true);
+            if (toolsDirty)
+                center.RepaintStrip(controls, false);
         }
 
-        using (var g = Glass.G(underlay))
+        tabsDirty = toolsDirty = false;
+        var image = side.Surface(controls.Width, controls.Height);
+        field.Paint(image, Alpha, center.phase);
+        using (var g = Glass.G(image))
         {
-            g.Clear(Color.Transparent);
-            Aurora.Background(g, controls.Height, Alpha, center.phase);
-            g.DrawImageUnscaled(controls, 0, 0);
+            int offset = morph.Enabled && center.expanded ? (int)Math.Round(15 * (center.game ? 1 - center.mix : -center.mix)) : 0;
+            if (offset != 0)
+            {
+                int a = 198 * image.Height / Center.Full, b = 926 * image.Height / Center.Full;
+                g.ExcludeClip(new Rectangle(0, a, image.Width, b - a));
+                g.DrawImageUnscaled(controls, 0, 0);
+                g.SetClip(new Rectangle(0, a, image.Width, b - a));
+                g.DrawImageUnscaled(controls, offset, 0);
+                g.ResetClip();
+            }
+            else
+                g.DrawImageUnscaled(controls, 0, 0);
+            if (center.expanded && !center.game)
+            {
+                if (offset != 0)
+                    g.TranslateTransform(offset, 0);
+                center.Curves(g);
+                if (offset != 0)
+                    g.ResetTransform();
+            }
+
+            if (center.expanded && image.Height != Center.Full)
+                g.ScaleTransform(1, image.Height / (float)Center.Full);
+            center.fx.Feedback(g, center.expanded);
         }
 
-        side.Flow(center, underlay, true);
+        side.Present();
     }
 
     void DrawSide()
     {
         if (animate)
             return;
+        if (FrameTimer.InFrame)
+        {
+            rebuild = true;
+            return;
+        }
+
         if (controls != null)
             controls.Dispose();
         controls = center.Draw(Alpha, true);
+        lastMotion = MotionKey();
+        lastHover = center.hover;
+        tabsDirty = toolsDirty = false;
         Compose();
         previous = State();
     }
@@ -805,6 +903,7 @@ sealed partial class DesktopWidgets : IDisposable
 
     public void Dispose()
     {
+        FrameTimer.Present -= Flush;
         DisposeStudio();
         drift.Dispose();
         if (controls != null)
@@ -814,8 +913,6 @@ sealed partial class DesktopWidgets : IDisposable
         slide.Dispose();
         animation.Dispose();
         analyzer.Dispose();
-        if (underlay != null)
-            underlay.Dispose();
         bar.Dispose();
         side.Dispose();
         center.media.Dispose();

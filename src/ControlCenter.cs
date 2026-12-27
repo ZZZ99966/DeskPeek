@@ -195,6 +195,22 @@ sealed partial class Center
 
     static void T(Graphics g, string s, Font f, Color c, int x, int y, int w, int h, int align = 0)
     {
+        if (y >= 184 && y < 454 && h <= 32)
+        {
+            using (var m = g.Transform)
+            {
+                var a = m.Elements;
+                if (a[3] > .85f && a[3] < .99f)
+                {
+                    var state = g.Save();
+                    g.ResetTransform();
+                    Glass.Text(g, s, f, c, x + (int)Math.Round(a[4]), (int)Math.Round(y * a[3] + a[5]), w, (int)Math.Round(h * a[3]), align);
+                    g.Restore(state);
+                    return;
+                }
+            }
+        }
+
         Glass.Text(g, s, f, c, x, y, w, h, align);
     }
 
@@ -322,7 +338,13 @@ sealed partial class Center
             bool over = hover == 10 + i;
             Glass.Rect(g, x + 12, y + 3, 52, 51, 16, over ? A(37) : White(14), over ? 85 : 20);
             if (app != null && app.icon != null)
-                g.DrawImage(app.icon, x + 22, y + 12 - (int)(3 * fx.hover[10 + i]) + (int)(3 * fx.pressure[10 + i]), 32, 32);
+            {
+                int iy = y + 12 - (int)(3 * fx.hover[10 + i]) + (int)(3 * fx.pressure[10 + i]);
+                if (app.icon.Width == 32 && app.icon.Height == 32 && Height == Full)
+                    g.DrawImageUnscaled(app.icon, x + 22, iy);
+                else
+                    g.DrawImage(app.icon, x + 22, iy, 32, 32);
+            }
             else
                 T(g, app == null ? "+" : "…", Glass.text, gray, x + 12, y + 3, 52, 51, 1);
             if (editing)
@@ -410,6 +432,22 @@ sealed partial class Center
         g.Restore(st);
     }
 
+    public void RepaintStrip(Bitmap b, bool tabs)
+    {
+        using (var g = Glass.G(b))
+        {
+            if (b.Height != Full)
+                g.ScaleTransform(1, b.Height / (float)Full);
+            g.CompositingMode = CompositingMode.SourceCopy;
+            g.FillRectangle(Brushes.Transparent, 0, tabs ? 98 : 929, Width, tabs ? 47 : Full - 929);
+            g.CompositingMode = CompositingMode.SourceOver;
+            if (tabs)
+                Tabs(g);
+            else
+                Tools(g);
+        }
+    }
+
     public Bitmap Draw(int opacity, bool noWaves = false)
     {
         int h = expanded ? Height : Mini;
@@ -436,7 +474,8 @@ sealed partial class Center
                 Glass.Chevron(g, 304, 31, false);
             }
 
-            fx.Feedback(g, expanded);
+            if (!noWaves)
+                fx.Feedback(g, expanded);
         }
 
         return b;

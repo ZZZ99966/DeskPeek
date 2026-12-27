@@ -55,41 +55,83 @@ sealed class Pane : NativeWindow, IDisposable
         caption = title;
     }
 
-    public void Set(Bitmap b)
+    // A persistent top-down premultiplied surface shared by GDI+ and the layered window.
+    [StructLayout(LayoutKind.Sequential)]
+    struct Header
+    {
+        public int size, width, height;
+        public short planes, bits;
+        public int compression, bytes, x, y, colors, important;
+    }
+
+    [DllImport("gdi32.dll")]
+    static extern IntPtr CreateDIBSection(IntPtr dc, ref Header header, uint use, out IntPtr pixels, IntPtr file, uint offset);
+    IntPtr memory, dib, previous;
+    void ReleaseSurface()
     {
         if (art != null)
+        {
             art.Dispose();
-        art = b;
+            art = null;
+        }
+
+        if (memory != IntPtr.Zero)
+        {
+            if (previous != IntPtr.Zero)
+                SelectObject(memory, previous);
+            if (dib != IntPtr.Zero)
+                DeleteObject(dib);
+            DeleteDC(memory);
+        }
+
+        previous = dib = memory = IntPtr.Zero;
+    }
+
+    public Bitmap Surface(int w, int h)
+    {
+        if (art != null && art.Width == w && art.Height == h)
+            return art;
+        ReleaseSurface();
+        var header = new Header
+        {
+            size = 40,
+            width = w,
+            height = -h,
+            bits = 32,
+            planes = 1
+        };
+        memory = CreateCompatibleDC(IntPtr.Zero);
+        if (memory != IntPtr.Zero)
+        {
+            IntPtr pixels;
+            dib = CreateDIBSection(memory, ref header, 0, out pixels, IntPtr.Zero, 0);
+            if (dib != IntPtr.Zero)
+            {
+                previous = SelectObject(memory, dib);
+                if (previous != IntPtr.Zero)
+                {
+                    art = new Bitmap(w, h, w * 4, System.Drawing.Imaging.PixelFormat.Format32bppPArgb, pixels);
+                    return art;
+                }
+            }
+
+            ReleaseSurface();
+        }
+
+        art = Glass.Canvas(w, h);
+        return art;
+    }
+
+    public void Present()
+    {
         if (Handle != IntPtr.Zero)
             Paint();
     }
 
-    public void Flow(Center center, Bitmap scene, bool full = false)
+    public void Set(Bitmap b)
     {
-        if (art == null || art.Size != scene.Size)
-        {
-            if (!full)
-                return;
-            if (art != null)
-                art.Dispose();
-            art = Glass.Canvas(scene.Width, scene.Height);
-        }
-
-        using (var g = Glass.G(art))
-        {
-            if (!full)
-            {
-                int top = art.Height * 273 / Center.Full;
-                g.SetClip(new Rectangle(20, top, 296, art.Height * 64 / Center.Full + 3));
-            }
-
-            g.CompositingMode = CompositingMode.SourceCopy;
-            g.DrawImageUnscaled(scene, 0, 0);
-            g.CompositingMode = CompositingMode.SourceOver;
-            if (center.expanded)
-                center.Curves(g);
-        }
-
+        ReleaseSurface();
+        art = b;
         if (Handle != IntPtr.Zero)
             Paint();
     }
@@ -147,7 +189,22 @@ sealed class Pane : NativeWindow, IDisposable
     void Paint()
     {
         if (!fallback)
-            fallback = !Upload(Handle, art, 255);
+        {
+            if (memory == IntPtr.Zero)
+                fallback = !Upload(Handle, art, 255);
+            else
+            {
+                var size = art.Size;
+                var source = Point.Empty;
+                var blend = new Blend
+                {
+                    alpha = 255,
+                    format = 1
+                };
+                fallback = !UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, ref size, memory, ref source, 0, ref blend, 2);
+            }
+        }
+
         if (fallback)
         {
             SetWindowLong(Handle, -20, 0x08000080);
@@ -257,7 +314,6 @@ sealed class Pane : NativeWindow, IDisposable
     {
         if (Handle != IntPtr.Zero)
             DestroyHandle();
-        if (art != null)
-            art.Dispose();
+        ReleaseSurface();
     }
 }

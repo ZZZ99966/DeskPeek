@@ -153,6 +153,7 @@ sealed class Music : IDisposable
     public double Position, Length;
     public Bitmap Cover;
     public DateTime ReadAt;
+    long sampled;
     volatile bool busy, disposed;
     string lastKey = "";
     readonly Control host;
@@ -241,7 +242,8 @@ sealed class Music : IDisposable
     {
         get
         {
-            return Math.Min(Length, Math.Max(0, Position + (Playing ? (DateTime.UtcNow - ReadAt).TotalSeconds : 0)));
+            double elapsed = sampled == 0 ? (DateTime.UtcNow - ReadAt).TotalSeconds : (Stopwatch.GetTimestamp() - sampled) / (double)Stopwatch.Frequency;
+            return Math.Min(Length, Math.Max(0, Position + (Playing ? elapsed : 0)));
         }
     }
 
@@ -255,6 +257,7 @@ sealed class Music : IDisposable
             string title = "暂无播放", by = "轻点打开播放器", key = "", source = "";
             string singer = "";
             bool play = false, has = false;
+            long stamp = Stopwatch.GetTimestamp();
             DateTime when = DateTime.UtcNow;
             double pos = 0, len = 0;
             Bitmap art = null;
@@ -315,6 +318,7 @@ sealed class Music : IDisposable
                     }
 
                     var time = session.GetTimelineProperties();
+                    stamp = Stopwatch.GetTimestamp();
                     when = DateTime.UtcNow;
                     if (time != null)
                     {
@@ -361,6 +365,14 @@ sealed class Music : IDisposable
                             lastKey = key;
                         }
 
+                        if (play && Playing && Source == source && Title == title && Singer == singer && Math.Abs(Length - len) < .01 && sampled != 0)
+                        {
+                            double expected = Position + (stamp - sampled) / (double)Stopwatch.Frequency;
+                            if (Math.Abs(expected - pos) < .095)
+                                pos = expected + (pos - expected) * .14;
+                        }
+
+                        sampled = stamp;
                         Source = source;
                         Singer = singer;
                         Playing = play;

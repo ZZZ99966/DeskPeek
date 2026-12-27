@@ -9,10 +9,8 @@ sealed partial class DesktopWidgets
 {
     readonly string studioPath = Path.Combine(Application.StartupPath, "studio.json");
     readonly Runner runner = new Runner();
-    readonly Timer morph = new Timer
-    {
-        Interval = 16
-    }, progress = new Timer
+    readonly FrameTimer morph = new FrameTimer();
+    readonly Timer progress = new Timer
     {
         Interval = 100
     };
@@ -40,7 +38,7 @@ sealed partial class DesktopWidgets
             center.mix = goal + (origin - goal) * (float)Math.Pow(1 - t, 4);
             if (t >= 1)
                 morph.Stop();
-            DrawSide();
+            tabsDirty = paintSide = true;
         };
         progress.Tick += (s, e) =>
         {
@@ -179,9 +177,10 @@ sealed partial class DesktopWidgets
 
     void DrawProgress()
     {
-        var image = Glass.Canvas(Theme.W + 2 * Aurora.Pad, Theme.H + 2 * Aurora.Pad);
+        var image = bar.Surface(Theme.W + 2 * Aurora.Pad, Theme.H + 2 * Aurora.Pad);
         using (var g = Glass.G(image))
         {
+            g.Clear(Color.Transparent);
             g.TranslateTransform(Aurora.Pad, Aurora.Pad);
             Aurora.SearchRim(g, Alpha, center.phase, .8f, 0);
             Glass.Text(g, runner.status, Glass.bold, Glass.bright, 27, 1, 336, 53);
@@ -192,7 +191,7 @@ sealed partial class DesktopWidgets
             }
         }
 
-        bar.Set(image);
+        bar.Present();
     }
 
     [DllImport("user32.dll")]

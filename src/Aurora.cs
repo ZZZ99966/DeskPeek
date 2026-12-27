@@ -43,7 +43,10 @@ static class Aurora
 
     static void Light(Graphics g, Bitmap sprite, double x, double y, double rx, double ry)
     {
+        var old = g.InterpolationMode;
+        g.InterpolationMode = InterpolationMode.NearestNeighbor;
         g.DrawImage(sprite, new RectangleF((float)(x - rx), (float)(y - ry), (float)(2 * rx), (float)(2 * ry)));
+        g.InterpolationMode = old;
     }
 
     public static void Background(Graphics g, int height, int intensity, double t)

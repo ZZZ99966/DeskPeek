@@ -59,7 +59,7 @@ sealed partial class Center
         return 26;
     }
 
-    void Modes(Graphics g)
+    void Tabs(Graphics g)
     {
         Glass.Rect(g, 17, 101, 302, 39, 19, White(10), 27);
         int left = 20 + (int)(148 * mix);
@@ -74,7 +74,11 @@ sealed partial class Center
             T(g, i == 0 ? "\uE708" : "\uE7FC", Glass.glyph, c, x + 29, 104, 27, 32, 1);
             T(g, i == 0 ? "休闲" : "游戏", Glass.text, c, x + 59, 104, 64, 32);
         }
+    }
 
+    void Modes(Graphics g)
+    {
+        Tabs(g);
         Card(g, 20, 17, 151, 146, 43, 15);
         Card(g, 21, 173, 151, 146, 43, 15);
         T(g, "\uE839", Glass.glyph, online ? Tint : dim, 29, 151, 28, 43, 1);
@@ -153,7 +157,8 @@ sealed partial class Center
     {
         Modes(g);
         var m = g.Save();
-        g.TranslateTransform((float)(game ? 15 * (1 - mix) : -15 * mix), 0);
+        if (!plain)
+            g.TranslateTransform((float)(game ? 15 * (1 - mix) : -15 * mix), 0);
         if (game)
         {
             CompactPlayer(g);

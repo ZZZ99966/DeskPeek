@@ -177,7 +177,10 @@ class CabinetTests
                 p.Query("计划");
                 Shot(p, "search");
                 p.Dismiss();
-                CheckPaging(p);StudioTests.Run(root,items);InteractionTests.Check(root,items);
+                CheckPaging(p);
+                StudioTests.Run(root, items);
+                InteractionTests.Check(root, items);
+                MotionTests.Run();
             }
 
             foreach (var a in items)
