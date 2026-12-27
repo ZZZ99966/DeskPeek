@@ -103,6 +103,8 @@ sealed partial class SearchPanel
     {
         if (p.Y < 57 && p.X >= 470)
             return 1;
+        if (IsCabinet && p.Y >= Height - 47 && p.X >= 385)
+            return 4;
         if (p.Y >= Height - 47 && p.X >= 385 && chosen == null && !IsCabinet)
             return 2;
         if (IsCabinet && folder.Length > 0 && p.Y >= 61 && p.Y < 106 && p.X < 270)
@@ -182,6 +184,8 @@ sealed partial class SearchPanel
             return;
         if (pressed != null)
         {
+            if ((ModifierKeys & (Keys.Control | Keys.Shift)) == 0 && Current == pressed)
+                Mark(selected, Keys.None, false);
             Disarm();
             return;
         }
@@ -200,7 +204,9 @@ sealed partial class SearchPanel
         int id = Hit(e.Location);
         if (id >= 30)
         {
-            SelectRow(first + id % 10);
+            Mark(first + id % 10, ModifierKeys, true);
+            if (Current != null && chosen == null && !marks.Contains(Current.path))
+                return;
             if (e.Button == MouseButtons.Left && id < 40 && e.Clicks == 2)
                 Launch();
             else if (e.Button == MouseButtons.Left && id < 40 && e.Clicks == 1)
@@ -231,6 +237,12 @@ sealed partial class SearchPanel
                 toggle();
             }
 
+            return;
+        }
+
+        if (id == 4)
+        {
+            ToggleDownloads();
             return;
         }
 
@@ -283,12 +295,12 @@ sealed partial class SearchPanel
 
         if (IsCabinet)
         {
-            bool deep = folder.Length > 0;
+            bool deep = !downloads && folder.Length > 0;
             if (deep)
                 Glass.Text(g, "\uE72B", Glass.glyph, Glass.mint, 21, 68, 24, 34, 1);
             else
                 Glass.FileSymbol(g, cabinet, 24, 75, Glass.mint, .85f);
-            Glass.Text(g, deep ? Path.GetFileName(folder) : "文件柜   /   " + Catalog.Labels[cabinet], Glass.bold, hover == 3 ? violet : Glass.bright, 53, 68, 214, 34);
+            Glass.Text(g, downloads ? "最近下载" : deep ? Path.GetFileName(folder) : "文件柜   /   " + Catalog.Labels[cabinet], Glass.bold, hover == 3 ? violet : Glass.bright, 53, 68, 214, 34);
             for (int i = 0; i < 3; i++)
                 Chip(g, Sort(i), 10 + i, order[i] + (sort == i ? (descending ? " ↓" : " ↑") : ""), i == sort);
         }
@@ -303,9 +315,9 @@ sealed partial class SearchPanel
     {
         var item = results[first + n];
         int y = RowTop + n * RowHeight;
-        bool active = first + n == selected, over = hover == 30 + n || hover == 40 + n, pin = memory.favorites.Contains(item.path);
+        bool active = marks.Count > 0 ? marks.Contains(item.path) : first + n == selected, over = hover == 30 + n || hover == 40 + n, pin = memory.favorites.Contains(item.path);
         GraphicsState prior = null;
-        if (active && pressure > 0)
+        if (active && first + n == selected && pressure > 0)
         {
             prior = g.Save();
             g.TranslateTransform(264, y + 26);
@@ -335,7 +347,7 @@ sealed partial class SearchPanel
         int left = (pin ? 95 : 71) + shift;
         Glass.Text(g, item.name, Glass.text, Glass.bright, left, y + 4, 365 - left, 24);
         string type = item.group == 1 ? "快捷方式" : Catalog.Labels[item.Cabinet];
-        string place = item.Top ? "桌面" : item.relative;
+        string place = downloads ? "下载" : item.Top ? "桌面" : item.relative;
         string sub = type + "    ·    " + place;
         Glass.Text(g, sub, Glass.small, Glass.dim, 71 + shift, y + 26, 288, 21);
         string date = item.stamp == 0 ? "" : new DateTime(item.stamp, DateTimeKind.Utc).ToLocalTime().ToString("yyyy.MM.dd");
@@ -386,8 +398,14 @@ sealed partial class SearchPanel
             help = "拖至目标窗口复制    ·    Esc 取消";
         if (partialScan)
             help = "部分目录未能索引";
-        Glass.Text(g, Count + " 项", Glass.small, violet, 23, 498, 69, 39);
-        Glass.Text(g, notice == "" ? help : notice, Glass.small, Glass.dim, 93, 498, IsCabinet ? 400 : 288, 39);
+        if (IsCabinet)
+            Chip(g, new Rectangle(389, 503, 118, 29), 4, downloads ? "返回文件柜" : "最近下载", downloads);
+        if (marks.Count > 1)
+            help = "拖出复制    ·    Ctrl+C 复制所选";
+        else if (IsCabinet && pressed == null)
+            help = Picture(Current) ? "空格预览    ·    Ctrl / Shift 多选" : "双击打开    ·    Ctrl / Shift 多选";
+        Glass.Text(g, marks.Count > 1 ? "已选 " + marks.Count : Count + " 项", Glass.small, violet, 23, 498, 69, 39);
+        Glass.Text(g, notice == "" ? help : notice, Glass.small, Glass.dim, 93, 498, 288, 39);
         if (chosen == null && !IsCabinet)
             Chip(g, new Rectangle(389, 503, 118, 29), 2, group == 6 ? "清空最近记录" : desktopVisible ? "隐藏桌面图标" : "显示桌面图标", false);
     }

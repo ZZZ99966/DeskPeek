@@ -96,7 +96,8 @@ sealed class Music : IDisposable
 {
     public string Title = "暂无播放", Artist = "打开播放器，开始聆听";
     public bool Playing, HasSession;
-    public string Source = "";
+    public string Source = "", Singer = "";
+    string cachedSinger = "";
     string prevSource = "", savedTitle = "", savedBy = "", savedKey = "";
     DateTime nextInfo;
     volatile bool metadataNeeded = true;
@@ -104,6 +105,7 @@ sealed class Music : IDisposable
     void OnTrack(Windows.Media.Control.GlobalSystemMediaTransportControlsSession sender, Windows.Media.Control.MediaPropertiesChangedEventArgs args)
     {
         metadataNeeded = true;
+        OnPlayback(sender, null);
     }
 
     void OnPlayback(Windows.Media.Control.GlobalSystemMediaTransportControlsSession sender, Windows.Media.Control.PlaybackInfoChangedEventArgs args)
@@ -175,7 +177,35 @@ sealed class Music : IDisposable
     static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
     public void Press(int key)
     {
-        // The standard media key is handled by Windows, including legacy players.
+        var target = watched;
+        if (target != null)
+        {
+            System.Threading.ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    if (Wait(key == 0 ? target.TrySkipPreviousAsync() : key == 1 ? target.TryTogglePlayPauseAsync() : target.TrySkipNextAsync()))
+                        return;
+                }
+                catch (TimeoutException)
+                {
+                    return;
+                }
+                catch (Exception)
+                {
+                }
+
+                if (!disposed && watched == target)
+                    MediaKey(key);
+            });
+            return;
+        }
+
+        MediaKey(key);
+    }
+
+    static void MediaKey(int key)
+    {
         byte code = (byte)(key == 0 ? 177 : key == 1 ? 179 : 176);
         keybd_event(code, 0, 1, UIntPtr.Zero);
         keybd_event(code, 0, 3, UIntPtr.Zero);
@@ -223,6 +253,7 @@ sealed class Music : IDisposable
         System.Threading.ThreadPool.QueueUserWorkItem(_ =>
         {
             string title = "暂无播放", by = "轻点打开播放器", key = "", source = "";
+            string singer = "";
             bool play = false, has = false;
             DateTime when = DateTime.UtcNow;
             double pos = 0, len = 0;
@@ -232,6 +263,16 @@ sealed class Music : IDisposable
                 if (manager == null)
                     manager = Wait(Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
                 var session = manager.GetCurrentSession();
+                if (session == null || session.GetPlaybackInfo().PlaybackStatus != Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                {
+                    foreach (var candidate in manager.GetSessions())
+                        if (Lyrics.Supported(candidate.SourceAppUserModelId) && candidate.GetPlaybackInfo().PlaybackStatus == Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
+                        {
+                            session = candidate;
+                            break;
+                        }
+                }
+
                 if (session != null)
                 {
                     has = true;
@@ -248,6 +289,7 @@ sealed class Music : IDisposable
                         metadataNeeded = false;
                         var info = Wait(session.TryGetMediaPropertiesAsync());
                         title = String.IsNullOrWhiteSpace(info.Title) ? (play ? "正在播放" : "已暂停") : info.Title;
+                        cachedSinger = singer = String.IsNullOrWhiteSpace(info.Title) ? "" : info.Artist;
                         by = String.IsNullOrWhiteSpace(info.Artist) ? (String.IsNullOrWhiteSpace(info.AlbumTitle) ? "系统媒体" : info.AlbumTitle) : info.Artist;
                         key = title + "|" + by + "|" + (info.Thumbnail != null);
                         if (key != lastKey)
@@ -259,7 +301,7 @@ sealed class Music : IDisposable
                             {
                             }
 
-                        nextInfo = DateTime.UtcNow.AddSeconds(30);
+                        nextInfo = DateTime.UtcNow.AddSeconds(10);
                         savedKey = key;
                         savedTitle = title;
                         savedBy = by;
@@ -269,9 +311,11 @@ sealed class Music : IDisposable
                         key = savedKey;
                         title = savedTitle;
                         by = savedBy;
+                        singer = cachedSinger;
                     }
 
                     var time = session.GetTimelineProperties();
+                    when = DateTime.UtcNow;
                     if (time != null)
                     {
                         len = Math.Max(0, (time.EndTime - time.StartTime).TotalSeconds);
@@ -318,6 +362,7 @@ sealed class Music : IDisposable
                         }
 
                         Source = source;
+                        Singer = singer;
                         Playing = play;
                         HasSession = has;
                         Title = title;

@@ -12,7 +12,7 @@ sealed class Motion
 {
     public readonly double[] lines = new double[12];
     readonly double[] read = new double[12];
-    public readonly float[] hover = new float[32], pressure = new float[32];
+    public readonly float[] hover = new float[40], pressure = new float[40];
     public float search, click;
     public int target = -1, hold = -1;
     public bool over, press;
@@ -203,6 +203,8 @@ sealed class Motion
     {
         for (int id = 1; id < 31; id++)
         {
+            if (expanded && (id >= 2 && id <= 6 || id >= 20 && id <= 26))
+                continue;
             float h = hover[id], down = pressure[id];
             if (h + down < .01f)
                 continue;

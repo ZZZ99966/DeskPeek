@@ -218,7 +218,7 @@ sealed partial class SearchPanel : Form
 
     void Cue()
     {
-        string hint = chosen != null ? "搜索并替换第 " + (slot + 1) + " 个应用" : !IsCabinet ? "搜索桌面与子文件夹，支持拼音和首字母" : folder.Length > 0 ? "搜索此文件夹及子文件夹" : "在" + Catalog.Labels[cabinet] + "中搜索";
+        string hint = downloads ? "搜索最近下载的文件" : chosen != null ? "搜索并替换第 " + (slot + 1) + " 个应用" : !IsCabinet ? "搜索桌面与子文件夹，支持拼音和首字母" : folder.Length > 0 ? "搜索此文件夹及子文件夹" : "在" + Catalog.Labels[cabinet] + "中搜索";
         input.hint = hint;
         input.Invalidate();
     }
@@ -280,6 +280,8 @@ sealed partial class SearchPanel : Form
         glow = 0;
         chosen = null;
         cabinet = -1;
+        downloads = false;
+        downloadList.Clear();
         folder = "";
         trail.Clear();
         group = 0;
@@ -294,6 +296,8 @@ sealed partial class SearchPanel : Form
             return e.Top && (e.group == 1 || e.path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
         if (IsCabinet)
         {
+            if (downloads)
+                return true;
             if (folder.Length == 0)
                 return e.Top && e.Cabinet == cabinet;
             return searching ? Catalog.Under(e.path, folder) : Catalog.Same(e.Parent, folder);
@@ -357,7 +361,9 @@ sealed partial class SearchPanel : Form
         string q = input.Text.Trim().ToLowerInvariant();
         var terms = q.Split((char[])null, StringSplitOptions.RemoveEmptyEntries);
         results.Clear();
-        foreach (Entry e in all)
+        marks.Clear();
+        rangeStart = -1;
+        foreach (Entry e in downloads ? downloadList : all)
             if (InScope(e, q.Length > 0) && e.Matches(terms))
                 results.Add(e);
         results.Sort((a, b) => Compare(a, b, q));
@@ -378,6 +384,12 @@ sealed partial class SearchPanel : Form
 
     public void Back()
     {
+        if (downloads)
+        {
+            ToggleDownloads();
+            return;
+        }
+
         if (trail.Count == 0)
             return;
         var last = trail.Pop();
@@ -471,15 +483,18 @@ sealed partial class SearchPanel : Form
             Renderer = new DarkMenu()
         };
         menu.Items.Add("打开", null, (s, e) => Launch());
-        menu.Items.Add(memory.favorites.Contains(item.path) ? "取消收藏    Ctrl+D" : "收藏并置顶    Ctrl+D", null, (s, e) => Favorite(item));
+        if (Picture(item))
+            menu.Items.Add("预览图片    Space", null, (s, e) => ActionOn(item, PreviewImage, ""));
+        if (!downloads)
+            menu.Items.Add(memory.favorites.Contains(item.path) ? "取消收藏    Ctrl+D" : "收藏并置顶    Ctrl+D", null, (s, e) => Favorite(item));
         menu.Items.Add("在文件夹中显示", null, (s, e) => ActionOn(item, v =>
         {
             FileActions.Reveal(v);
             Dismiss();
         }, ""));
-        menu.Items.Add("复制文件或文件夹    Ctrl+C", null, (s, e) => ActionOn(item, FileActions.Copy, "已复制到剪贴板"));
+        menu.Items.Add(marks.Count > 1 ? "复制所选    Ctrl+C" : "复制文件或文件夹    Ctrl+C", null, (s, e) => ActionOn(item, CopySelection, "已复制到剪贴板"));
         menu.Items.Add("复制路径", null, (s, e) => ActionOn(item, v => Clipboard.SetText(v.path), "已复制路径"));
-        if (item.group != 1)
+        if (item.group != 1 && !downloads && marks.Count <= 1)
             menu.Items.Add("重命名                     F2", null, (s, e) => Rename(item));
         busy = true;
         menu.Closed += (s, e) =>
@@ -528,6 +543,33 @@ sealed partial class SearchPanel : Form
             return base.ProcessCmdKey(ref msg, key);
         switch (key)
         {
+            case Keys.Space:
+                if (chosen == null && Picture(Current) && input.TextLength == 0)
+                {
+                    ActionOn(Current, PreviewImage, "");
+                    return true;
+                }
+
+                break;
+            case Keys.Control | Keys.A:
+                if (chosen == null && input.TextLength == 0)
+                {
+                    foreach (var e in results)
+                        marks.Add(e.path);
+                    Invalidate();
+                    return true;
+                }
+
+                break;
+            case Keys.Shift | Keys.Up:
+            case Keys.Shift | Keys.Down:
+                if (chosen == null)
+                {
+                    Mark(selected + ((key & Keys.KeyCode) == Keys.Up ? -1 : 1), Keys.Shift, false);
+                    return true;
+                }
+
+                break;
             case Keys.Escape:
                 Dismiss();
                 return true;
@@ -535,16 +577,16 @@ sealed partial class SearchPanel : Form
                 Launch();
                 return true;
             case Keys.Up:
-                SelectRow(selected - 1);
+                Mark(selected - 1, Keys.None, false);
                 return true;
             case Keys.Down:
-                SelectRow(selected + 1);
+                Mark(selected + 1, Keys.None, false);
                 return true;
             case Keys.PageUp:
-                SelectRow(selected - PageSize);
+                Mark(selected - PageSize, Keys.None, false);
                 return true;
             case Keys.PageDown:
-                SelectRow(selected + PageSize);
+                Mark(selected + PageSize, Keys.None, false);
                 return true;
             case Keys.Control | Keys.D:
                 if (chosen == null && Current != null)
@@ -569,13 +611,13 @@ sealed partial class SearchPanel : Form
                 More(new Point(410, RowTop + (selected - first) * RowHeight + 20));
                 return true;
             case Keys.F2:
-                if (chosen == null)
+                if (chosen == null && !downloads && marks.Count <= 1)
                     Rename(Current);
                 return true;
             case Keys.Control | Keys.C:
                 if (chosen == null && input.SelectionLength == 0)
                 {
-                    ActionOn(Current, FileActions.Copy, "已复制到剪贴板");
+                    ActionOn(Current, CopySelection, "已复制到剪贴板");
                     return true;
                 }
 

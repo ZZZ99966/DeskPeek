@@ -72,7 +72,7 @@ sealed class Metrics
     }
 }
 
-sealed class Center
+sealed partial class Center
 {
     public const int Width = 336, Full = 1030, Mini = 64;
     public readonly string[] names = new string[8];
@@ -117,6 +117,12 @@ sealed class Center
     {
         switch (s)
         {
+            case "TeamSpeak 3 Client":
+                return "TeamSpeak";
+            case "Ubisoft Connect":
+                return "Ubisoft";
+            case "Epic Games Launcher":
+                return "Epic Games";
             case "Google Chrome":
                 return "Chrome";
             case "腾讯QQ":
@@ -161,24 +167,8 @@ sealed class Center
             return x < 204 ? 18 : 19;
         }
 
-        if (y < 181)
-            return x < 168 ? 20 : 21;
-        if (y < 328)
-            return 22;
-        if (y < 398)
-            return x < 133 ? 2 : x < 203 ? 3 : 4;
-        if (y < 461)
-            return x < 62 ? 5 : x > 262 ? 23 : 6;
-        if (y < 507)
-            return 7;
-        if (y < 676)
-            return 10 + Math.Max(0, Math.Min(3, (x - 16) / 76)) + Math.Min(1, (y - 507) / 82) * 4;
-        if (y < 726)
-            return 24;
-        if (y < 844)
-            return x < 168 ? 24 : 25;
         if (y < 932)
-            return 26;
+            return StudioAt(x, y);
         if (y >= 1003)
             return x < 168 ? -2 : -3;
         return 27 + Math.Max(0, Math.Min(3, (x - 16) / 76));
@@ -227,18 +217,6 @@ sealed class Center
         Glass.Dot(g, 99, 69, 6, accent);
         T(g, now.ToString("M月d日"), dateFace, light, 195, 33, 115, 26, 2);
         T(g, now.ToString("dddd", new System.Globalization.CultureInfo("zh-CN")), Glass.small, hover == 19 ? accent : gray, 202, 61, 107, 21, 2);
-        Card(g, 20, 17, 106, 146, 62, 19);
-        Card(g, 21, 173, 106, 146, 62, 19);
-        Glass.Dot(g, 28, 120, 34, online ? A(26) : White(18));
-        T(g, "\uE839", Glass.glyph, online ? accent : gray, 28, 119, 34, 36, 1);
-        T(g, "网络", Glass.small, gray, 69, 113, 77, 21);
-        T(g, online ? "已连接" : "离线", Glass.text, light, 68, 134, 82, 24);
-        Glass.Dot(g, 185, 120, 34, White(17));
-        Glass.Rect(g, 192, 132, 18, 10, 3, Color.Transparent, 184);
-        Glass.Rect(g, 194, 134, Math.Max(1, 14 * Math.Max(power, 0) / 100), 6, 1, light);
-        Glass.Line(g, light, 1.5f, 212, 136, 212, 138);
-        T(g, mains ? "已接电源" : "电池", Glass.small, gray, 226, 113, 83, 21);
-        T(g, power < 0 ? "交流电" : power + "%", medium, light, 226, 133, 80, 25);
     }
 
     static void Tri(Graphics g, int x, int y, int d, int dir, Color c)
@@ -358,53 +336,6 @@ sealed class Center
         }
     }
 
-    void Graph(Graphics g, int id, int x, string label, int value, List<int> history)
-    {
-        Card(g, id, x, 726, 146, 102, 18);
-        T(g, label, Glass.small, gray, x + 11, 733, 79, 23);
-        T(g, value >= 0 ? value + "%" : "—", number, light, x + 10, 750, 124, 36);
-        Arrow(g, x + 125, 745, hover == id ? accent : dim);
-        Glass.Line(g, White(26), 1, x + 14, 813, x + 132, 813);
-        if (history.Count > 0)
-        {
-            var points = new List<PointF>();
-            for (int i = 0; i < history.Count; i++)
-                points.Add(new PointF(x + 132 - (history.Count - 1 - i) * 118f / 35, 812 - 23 * history[i] / 100f));
-            var end = points[points.Count - 1];
-            if (points.Count > 1)
-            {
-                using (var pen = new Pen(hover == id ? accent : White(192), 1.4f))
-                {
-                    pen.LineJoin = LineJoin.Round;
-                    g.DrawLines(pen, points.ToArray());
-                }
-
-                points.Add(new PointF(x + 132, 813));
-                points.Add(new PointF(points[0].X, 813));
-                using (var grad = new LinearGradientBrush(new Point(x, 788), new Point(x, 814), A(54), A(0)))
-                    g.FillPolygon(grad, points.ToArray());
-            }
-
-            Glass.Dot(g, (int)end.X - 2, (int)end.Y - 2, 5, accent);
-        }
-    }
-
-    void Resources(Graphics g)
-    {
-        Glass.Line(g, White(25), 1, 23, 682, 312, 682);
-        T(g, "系统状态", Glass.bold, light, 23, 688, 152, 34);
-        T(g, "任务管理器", Glass.small, hover == 24 ? accent : gray, 195, 688, 102, 34, 2);
-        Arrow(g, 305, 706, hover == 24 ? accent : gray);
-        Graph(g, 24, 17, "CPU", stats.cpu, stats.usage);
-        Graph(g, 25, 173, "内存", stats.ram, stats.memory);
-        Card(g, 26, 17, 840, 302, 77, 18);
-        T(g, "系统盘 " + stats.drive, Glass.text, light, 30, 848, 126, 30);
-        T(g, stats.capacity > 0 ? "可用 " + stats.free.ToString("0.#") + " GB" : "存储设置", Glass.small, hover == 26 ? accent : gray, 142, 849, 162, 30, 2);
-        double ratio = stats.capacity > 0 ? Math.Max(0, Math.Min(1, 1 - stats.free / stats.capacity)) : 0;
-        for (int i = 0; i < 54; i++)
-            Glass.Rect(g, 34 + i * 5, 886, 3, 13, 1, i >= ratio * 54 ? White(40) : i + 1 >= ratio * 54 ? accent : White(184));
-    }
-
     public int[] counts = new int[4];
     public float toolsPage;
     void Tools(Graphics g)
@@ -464,9 +395,12 @@ sealed class Center
     public double phase;
     public void Curves(Graphics g)
     {
+        if (game)
+            return;
         var st = g.Save();
         if (Height != Full)
             g.ScaleTransform(1, Height / (float)Full);
+        PlayerTransform(g);
         using (var mask = Theme.Round(new Rectangle(18, 185, 300, 264), 45))
         {
             g.SetClip(mask, CombineMode.Intersect);
@@ -489,21 +423,8 @@ sealed class Center
                 if (h != Full)
                     g.ScaleTransform(1, h / (float)Full);
                 Header(g);
-                Player(g);
-                Apps(g);
-                Resources(g);
+                StudioBody(g, noWaves);
                 Tools(g);
-                if (!noWaves)
-                {
-                    var clip = g.Save();
-                    using (var mask = Theme.Round(new Rectangle(18, 185, 300, 264), 45))
-                    {
-                        g.SetClip(mask);
-                        fx.Waves(g);
-                    }
-
-                    g.Restore(clip);
-                }
             }
             else
             {

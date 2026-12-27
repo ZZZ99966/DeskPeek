@@ -48,8 +48,10 @@ sealed class Pane : NativeWindow, IDisposable
     string caption;
     Bitmap art;
     bool fallback;
-    public Pane(string title)
+    readonly bool passive;
+    public Pane(string title, bool transparent = false)
     {
+        passive = transparent;
         caption = title;
     }
 
@@ -77,8 +79,8 @@ sealed class Pane : NativeWindow, IDisposable
         {
             if (!full)
             {
-                int top = art.Height * 261 / Center.Full;
-                g.SetClip(new Rectangle(20, top, 296, art.Height * 56 / Center.Full + 3));
+                int top = art.Height * 273 / Center.Full;
+                g.SetClip(new Rectangle(20, top, 296, art.Height * 64 / Center.Full + 3));
             }
 
             g.CompositingMode = CompositingMode.SourceCopy;
@@ -111,7 +113,7 @@ sealed class Pane : NativeWindow, IDisposable
         if (Handle == IntPtr.Zero)
         {
             fallback = false;
-            CreateHandle(new CreateParams { Caption = caption, Parent = parent, Style = 0x44000000, ExStyle = 0x08080080, X = pt.X, Y = pt.Y, Width = art.Width, Height = art.Height });
+            CreateHandle(new CreateParams { Caption = caption, Parent = parent, Style = 0x44000000, ExStyle = passive ? 0x080800A0 : 0x08080080, X = pt.X, Y = pt.Y, Width = art.Width, Height = art.Height });
             Paint();
         }
 
@@ -162,6 +164,12 @@ sealed class Pane : NativeWindow, IDisposable
     static extern int SetWindowLong(IntPtr h, int index, int val);
     protected override void WndProc(ref Message m)
     {
+        if (passive && m.Msg == 0x84)
+        {
+            m.Result = new IntPtr(-1);
+            return;
+        }
+
         int pos = unchecked((int)m.LParam.ToInt64());
         Point p = new Point((short)(pos & 65535), (short)(pos >> 16));
         switch (m.Msg)

@@ -31,7 +31,7 @@ sealed class DeskPeek : Form
     readonly ContextMenuStrip menu = new ContextMenuStrip();
     readonly ToolStripMenuItem login = new ToolStripMenuItem("登录时启动");
     List<Entry> entries = new List<Entry>();
-    bool keyI, keyO, iconsVisible, scanning, rescan;
+    bool keyM, keyI, keyO, iconsVisible, scanning, rescan;
     volatile bool quitting;
     List<Entry> tree = new List<Entry>();
     Point location;
@@ -125,6 +125,8 @@ sealed class DeskPeek : Form
         {
         }
 
+        if (!keyM)
+            keyM = Native.RegisterHotKey(Handle, 3, 0x4003, 'M');
         if (!keyI)
             keyI = Native.RegisterHotKey(Handle, 1, 0x4003, 'I');
         if (!keyO)
@@ -157,6 +159,8 @@ sealed class DeskPeek : Form
             return;
         if (m.Msg == 0x312)
         {
+            if (m.WParam.ToInt32() == 3)
+                glass.SwitchMode(!glass.center.game);
             if (m.WParam.ToInt32() == 1)
                 Toggle();
             if (m.WParam.ToInt32() == 2)
@@ -332,6 +336,8 @@ sealed class DeskPeek : Form
         refresh.Dispose();
         foreach (var w in watchers)
             w.Dispose();
+        if (keyM)
+            Native.UnregisterHotKey(Handle, 3);
         if (keyI)
             Native.UnregisterHotKey(Handle, 1);
         if (keyO)
@@ -400,7 +406,7 @@ sealed class DeskPeek : Form
             for (int y = 0; y < center.Height; y += 2)
                 for (int x = 0; x < Center.Width; x += 2)
                     hits.Add(center.At(new Point(x, y)));
-            if (hits.Count != 30 || sum != 3)
+            if (hits.Count != (center.game ? 34 : 33) || sum != 3)
                 return 6;
             using (var b = center.Draw(149))
                 if (b.Height != center.Height || b.GetPixel(0, center.Height / 2).A != 0 || b.GetPixel(2, 2).A != 0)

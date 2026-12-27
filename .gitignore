@@ -10,3 +10,7 @@ DeskPeekStartup.off
 *.log
 .vs/
 cabinet.txt
+studio.json
+lyrics-online.on
+lyrics.off
+Lyrics/

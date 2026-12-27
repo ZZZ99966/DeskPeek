@@ -7,7 +7,7 @@ using System.Diagnostics;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
-sealed class DesktopWidgets : IDisposable
+sealed partial class DesktopWidgets : IDisposable
 {
     readonly Spectrum analyzer = new Spectrum();
     readonly Timer animation = new Timer
@@ -31,6 +31,10 @@ sealed class DesktopWidgets : IDisposable
 
     void PlayState()
     {
+        if (resting)
+            return;
+        if (lyrics != null)
+            lyrics.Update();
         if (center.expanded)
             RefreshSide();
         if (center.media.Playing && spectrumOn && center.expanded)
@@ -57,7 +61,7 @@ sealed class DesktopWidgets : IDisposable
         long now = animationClock.ElapsedMilliseconds;
         double dt = Math.Min(48, Math.Max(8, now - lastTick));
         lastTick = now;
-        if (animate || parent == IntPtr.Zero)
+        if (resting || animate || parent == IntPtr.Zero)
         {
             analyzer.Enable(false);
             animation.Stop();
@@ -65,7 +69,7 @@ sealed class DesktopWidgets : IDisposable
         }
 
         var fx = center.fx;
-        bool requested = spectrumOn && center.media.Playing && center.expanded && !Endpoint.Muted && Endpoint.Level != 0;
+        bool requested = !center.game && spectrumOn && center.media.Playing && center.expanded && !Endpoint.Muted && Endpoint.Level != 0;
         if (requested && now - lastProbe >= 350)
         {
             canSee = Exposed();
@@ -126,7 +130,8 @@ sealed class DesktopWidgets : IDisposable
         {
             effectsOn = effects.Checked;
             picker.effects = effectsOn;
-            drift.Enabled = effectsOn && parent != IntPtr.Zero;
+            lyrics.Place(resting ? IntPtr.Zero : parent, effectsOn);
+            drift.Enabled = !resting && effectsOn && parent != IntPtr.Zero;
             if (!effectsOn)
             {
                 center.phase = 0;
@@ -219,6 +224,7 @@ sealed class DesktopWidgets : IDisposable
         menu = context;
         center.media = new Music(c, PlayState);
         Load();
+        InitializeStudio();
         DrawBar();
         drift.Tick += (s, e) => Drift();
         animation.Tick += (sender, args) => Animate();
@@ -252,6 +258,12 @@ sealed class DesktopWidgets : IDisposable
         {
             center.fx.press = false;
             Kick();
+            if (runner.Running)
+            {
+                runner.Cancel();
+                return;
+            }
+
             if (Math.Abs(p.X - anchor.X) + Math.Abs(p.Y - anchor.Y) < 8)
                 open();
         };
@@ -262,7 +274,7 @@ sealed class DesktopWidgets : IDisposable
             var corner = Corner;
             p.Offset(-corner.X, -corner.Y);
             int zone = center.At(p);
-            if (zone >= 27 || zone <= -2)
+            if (zone >= 27 && zone <= 30 || zone <= -2)
                 Page(delta < 0 ? 1 : 0);
         };
         side.cancel = () =>
@@ -331,6 +343,19 @@ sealed class DesktopWidgets : IDisposable
                 }
             }
 
+            if (hit >= 31)
+            {
+                if (hit == center.At(p))
+                {
+                    if (hit <= 32)
+                        SwitchMode(hit == 32);
+                    else
+                        RunPlan(hit - 33);
+                }
+
+                return;
+            }
+
             if ((hit >= 27 || hit <= -2) && Math.Abs(p.X - press.X) > 35)
             {
                 Page(p.X < press.X ? 1 : 0);
@@ -358,7 +383,7 @@ sealed class DesktopWidgets : IDisposable
 
             if (hit >= 18)
             {
-                Jump.Go(hit, center.media, items);
+                Jump.Go(center.game && hit == 26 ? 24 : hit, center.media, items);
                 return;
             }
 
@@ -391,6 +416,12 @@ sealed class DesktopWidgets : IDisposable
         side.right = p =>
         {
             int k = center.At(p);
+            if (k >= 33)
+            {
+                EditPlan(k - 33);
+                return;
+            }
+
             if (k >= 10 && k < 18)
                 Edit(k - 10);
             else
@@ -400,11 +431,14 @@ sealed class DesktopWidgets : IDisposable
         {
             if (parent == IntPtr.Zero || animate)
                 return;
+            StudioTick();
+            if (resting)
+                return;
             center.Status();
+            center.media.Refresh();
             if (center.expanded)
             {
                 Endpoint.Update(-1);
-                center.media.Refresh();
                 if (++tick % 2 == 0)
                     center.stats.Sample();
             }
@@ -439,6 +473,8 @@ sealed class DesktopWidgets : IDisposable
         };
         strip.Items.Add(choices);
         MotionMenu(strip);
+        lyrics.Menu(strip);
+        StudioMenu(strip);
         strip.Items.Add("展开 / 收起控制中心", null, (s, e) => Flip());
         strip.Items.Add("编辑常用应用", null, (s, e) => host.BeginInvoke((Action)(() => Edit(-1))));
         strip.Items.Add(new ToolStripSeparator());
@@ -482,6 +518,7 @@ sealed class DesktopWidgets : IDisposable
             if (old >= 0)
                 center.names[old] = center.names[n];
             center.names[n] = chosen.name;
+            SaveStudio();
             center.Match(items);
             Save();
             DrawSide();
@@ -490,7 +527,7 @@ sealed class DesktopWidgets : IDisposable
 
     void SetVolume(Point p)
     {
-        int v = Math.Max(0, Math.Min(100, (int)Math.Round((p.X - 68) * 100.0 / 187)));
+        int v = Math.Max(0, Math.Min(100, (int)Math.Round(center.game ? (p.X - 198) * 100.0 / 76 : (p.X - 68) * 100.0 / 187)));
         if (v != Endpoint.Level)
         {
             Endpoint.Update(v);
@@ -551,7 +588,7 @@ sealed class DesktopWidgets : IDisposable
                 level.ToString(),
                 center.expanded ? "1" : "0"
             };
-            a.AddRange(center.names);
+            a.AddRange(center.game ? studio.Leisure : center.names);
             a.Add(spectrumOn ? "1" : "0");
             a.Add(effectsOn ? "1" : "0");
             File.WriteAllLines(file, a.ToArray());
@@ -586,6 +623,7 @@ sealed class DesktopWidgets : IDisposable
         if (parent == IntPtr.Zero && picker.IsCabinet && picker.Visible)
             picker.Dismiss();
         this.parent = parent;
+        lyrics.Place(resting ? IntPtr.Zero : parent, effectsOn);
         var a = Area;
         location = new Point(Math.Max(a.Left + 6, Math.Min(a.Left + (a.Width - Theme.W) / 2, Corner.X - Theme.W - 16)), a.Top + (int)(a.Height * .225));
         if (!ready)
@@ -599,7 +637,7 @@ sealed class DesktopWidgets : IDisposable
             ticker.Start();
         }
 
-        drift.Enabled = effectsOn && parent != IntPtr.Zero;
+        drift.Enabled = !resting && effectsOn && parent != IntPtr.Zero;
         bar.Place(parent, new Point(location.X - Aurora.Pad, location.Y - Aurora.Pad));
         side.Place(parent, Corner);
     }
@@ -619,7 +657,7 @@ sealed class DesktopWidgets : IDisposable
     string State()
     {
         var m = center.media;
-        return String.Join("|", new object[] { DateTime.Now.Minute, center.power, center.mains, center.online, center.expanded, m.Playing, m.Source, m.Title, m.Artist, (int)m.Now, m.Length, center.stats.generation, Endpoint.Level, Endpoint.Muted, center.apps[0] == null ? 0 : (center.apps[0].icon == null ? 0 : 1) });
+        return String.Join("|", new object[] { DateTime.Now.Minute, center.session, center.hardware.load, center.hardware.Route, center.hardware.temp, center.power, center.mains, center.online, center.expanded, m.Playing, m.Source, m.Title, m.Artist, (int)m.Now, m.Length, center.stats.generation, Endpoint.Level, Endpoint.Muted, center.apps[0] == null ? 0 : (center.apps[0].icon == null ? 0 : 1) });
     }
 
     void RefreshSide()
@@ -637,6 +675,12 @@ sealed class DesktopWidgets : IDisposable
     bool seeSide, seeBar;
     void DrawBar()
     {
+        if (progress.Enabled)
+        {
+            DrawProgress();
+            return;
+        }
+
         bar.Set(Glass.Search(Alpha, center.fx.search, center.fx.click, center.phase));
     }
 
@@ -648,7 +692,7 @@ sealed class DesktopWidgets : IDisposable
 
     void Drift()
     {
-        if (!effectsOn || animate || parent == IntPtr.Zero || paging.Enabled)
+        if (resting || !effectsOn || animate || parent == IntPtr.Zero || paging.Enabled)
             return;
         long now = animationClock.ElapsedMilliseconds;
         if (now - lastVisibility >= 360 || lastVisibility == 0)
@@ -707,8 +751,8 @@ sealed class DesktopWidgets : IDisposable
         analyzer.Enable(false);
         animation.Stop();
         center.fx.hold = center.fx.target = -1;
-        Array.Clear(center.fx.hover, 0, 32);
-        Array.Clear(center.fx.pressure, 0, 32);
+        Array.Clear(center.fx.hover, 0, 40);
+        Array.Clear(center.fx.pressure, 0, 40);
         Array.Clear(center.fx.lines, 0, 12);
         center.hover = -1;
         if (center.expanded)
@@ -761,6 +805,7 @@ sealed class DesktopWidgets : IDisposable
 
     public void Dispose()
     {
+        DisposeStudio();
         drift.Dispose();
         if (controls != null)
             controls.Dispose();

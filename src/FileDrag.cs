@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
@@ -5,16 +6,24 @@ using System.IO;
 using System.Windows.Forms;
 using System.Runtime.InteropServices;
 
-// Offer one existing filesystem object. No clipboard, move, link, or source cleanup.
+// Offer verified filesystem paths. No clipboard, move, link, or source cleanup.
 static class FileDrag
 {
     public const DragDropEffects Allowed = DragDropEffects.Copy;
     public static DataObject Payload(Entry item)
     {
-        if (!Path.IsPathRooted(item.path) || !(item.group == 2 ? Directory.Exists(item.path) : File.Exists(item.path)))
+        return Payload(new List<Entry> { item });
+    }
+
+    public static DataObject Payload(List<Entry> items)
+    {
+        if (items.Count == 0)
             return null;
+        foreach (var item in items)
+            if (!Path.IsPathRooted(item.path) || !(item.group == 2 ? Directory.Exists(item.path) : File.Exists(item.path)))
+                return null;
         var data = new DataObject();
-        data.SetData(DataFormats.FileDrop, false, new[] { item.path });
+        data.SetData(DataFormats.FileDrop, false, items.ConvertAll(i => i.path).ToArray());
         data.SetData("Preferred DropEffect", false, new MemoryStream(BitConverter.GetBytes((int)Allowed)));
         return data;
     }
@@ -47,16 +56,16 @@ sealed class DragCard : NativeWindow, IDisposable
     int lastAlpha = -1;
     bool lastReady;
     Point lastPosition = new Point(int.MinValue, int.MinValue);
-    public DragCard(Entry item)
+    public DragCard(Entry item, int count = 1)
     {
-        idle = Render(item, false);
-        ready = Render(item, true);
+        idle = Render(item, false, count);
+        ready = Render(item, true, count);
         CreateHandle(new CreateParams { Caption = "DeskPeek · 拖拽预览", Style = unchecked((int)0x80000000), // WS_POPUP
  ExStyle = 0x080800A8, // NOACTIVATE | LAYERED | TOOLWINDOW | TRANSPARENT | TOPMOST
  Width = W, Height = H });
     }
 
-    public static Bitmap Render(Entry item, bool accepted)
+    public static Bitmap Render(Entry item, bool accepted, int count = 1)
     {
         var b = Glass.Canvas(W, H);
         using (var g = Glass.G(b))
@@ -93,7 +102,7 @@ sealed class DragCard : NativeWindow, IDisposable
             Glass.Rect(g, 70, 39, 14, 14, 4, Color.FromArgb(accepted ? 50 : 24, accent));
             Glass.Line(g, accent, 1.3f, 74, 46, 80, 46);
             Glass.Line(g, accent, 1.3f, 77, 43, 77, 49);
-            string info = item.group == 2 ? "文件夹" : item.group == 1 ? "快捷方式" : item.SizeText;
+            string info = count > 1 ? count + " 项" : item.group == 2 ? "文件夹" : item.group == 1 ? "快捷方式" : item.SizeText;
             Glass.Text(g, (accepted ? "松开复制" : "仅复制") + "   ·   " + info, Glass.small, accent, 88, 35, 165, 22);
         }
 
@@ -259,7 +268,8 @@ sealed partial class SearchPanel
         tip.RemoveAll();
         if (item == null || busy || !Visible || chosen != null || Current != item)
             return;
-        DataObject data = FileDrag.Payload(item);
+        var batch = Selection(item);
+        DataObject data = FileDrag.Payload(batch);
         if (data == null)
         {
             notice = "项目已变更，请重新选择";
@@ -278,7 +288,7 @@ sealed partial class SearchPanel
         {
             try
             {
-                card = new DragCard(item);
+                card = new DragCard(item, batch.Count);
             }
             catch (System.ComponentModel.Win32Exception)
             {
