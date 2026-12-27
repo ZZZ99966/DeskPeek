@@ -181,6 +181,7 @@ class CabinetTests
                 StudioTests.Run(root, items);
                 InteractionTests.Check(root, items);
                 MotionTests.Run();
+                SyncTests.Run(root);
             }
 
             foreach (var a in items)

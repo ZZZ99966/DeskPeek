@@ -54,8 +54,17 @@ sealed class LyricView : IDisposable
     IntPtr parent;
     List<Verse> lines;
     int active = -1, drawn = -1;
-    double from, current, fade, goal, lastTime;
-    long start, frameTime, hideAt;
+    double current, fade, goal, lastTime;
+    int shiftMs;
+    double Seconds
+    {
+        get
+        {
+            return Math.Max(0, media.LyricTime + shiftMs * .001);
+        }
+    }
+
+    long frameTime, hideAt;
     DateTime retry;
     string status = "等待播放", matched = "";
     readonly ToolStripMenuItem info = new ToolStripMenuItem("等待播放")
@@ -125,6 +134,40 @@ sealed class LyricView : IDisposable
                 MessageBox.Show(ex.Message);
             }
         });
+        var timing = new ToolStripMenuItem("本曲时间微调");
+        foreach (int step in new[]
+        {
+            200,
+            -200,
+            1000,
+            -1000,
+            0
+        }
+
+        )
+        {
+            string label = step == 0 ? "恢复自动同步" : (step > 0 ? "提前 " : "延后 ") + (Math.Abs(step) / 1000d).ToString("0.#") + " 秒";
+            timing.DropDownItems.Add(label, null, (s, e) =>
+            {
+                if (lines == null || key == "")
+                    return;
+                int value = step == 0 ? 0 : Math.Max(-5000, Math.Min(5000, shiftMs + step));
+                try
+                {
+                    LyricTiming.Save(root, key, value);
+                    shiftMs = value;
+                    drawn = -1;
+                    frames.Interval = 0;
+                    Update();
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(ex.Message, "无法保存本曲时间");
+                }
+            });
+        }
+
+        lyrics.DropDownItems.Add(timing);
         lyrics.DropDownItems.Add("重新匹配", null, (s, e) => Reset());
         lyrics.DropDownItems.Add(info);
         lyrics.DropDownOpening += (s, e) =>
@@ -132,6 +175,8 @@ sealed class LyricView : IDisposable
             enable.Checked = Enabled;
             network.Checked = Online;
             info.Text = status;
+            timing.Enabled = lines != null && media.Playing;
+            timing.Text = "本曲时间微调    ·    " + (shiftMs == 0 || !timing.Enabled ? "自动" : (shiftMs > 0 ? "提前 " : "延后 ") + (Math.Abs(shiftMs) * .001).ToString("0.#") + " 秒");
         };
         menu.Items.Add(lyrics);
     }
@@ -209,7 +254,7 @@ sealed class LyricView : IDisposable
         {
             if (!shown || drawn < 0)
                 frames.Start();
-            else if (Math.Abs(media.Now - lastTime) > .35)
+            else if (Math.Abs(Seconds - lastTime) > .35)
                 frames.Start();
             status = matched;
             return;
@@ -219,6 +264,7 @@ sealed class LyricView : IDisposable
             return;
         int token = ++generation;
         key = next;
+        shiftMs = LyricTiming.Load(root, key);
         art.Clear();
         active = -1;
         lines = null;
@@ -333,23 +379,17 @@ sealed class LyricView : IDisposable
             return;
         }
 
-        double sec = hideAt > 0 ? lastTime : media.Now;
+        double sec = hideAt > 0 ? lastTime : Seconds;
         lastTime = sec;
         int index = active;
         if (index < 0 || index >= lines.Count || lines[index].at > sec || (index + 1 < lines.Count && lines[index + 1].at <= sec))
-            index = lines.FindLastIndex(l => l.at <= sec);
+            index = LyricTiming.Index(lines, sec);
         bool pause = hideAt > 0;
         goal = (index < 0 || lines[index].text.Length == 0 || (pause && now >= hideAt)) ? 0 : 1;
-        if (index != active)
-        {
-            from = active < 0 || Math.Abs(index - current) > 2 ? index : current;
-            active = index;
-            start = now;
-        }
-
+        active = index;
         double dt = Math.Min(65, Math.Max(1, now - frameTime));
         frameTime = now;
-        fade = smooth ? Math.Max(0, Math.Min(1, fade + (goal > 0 ? dt / 340 : -dt / 320))) : goal;
+        fade = smooth ? Math.Max(0, Math.Min(1, fade + (goal > 0 ? dt / 115 : -dt / 320))) : goal;
         if (fade <= 0)
         {
             Hide();
@@ -362,14 +402,13 @@ sealed class LyricView : IDisposable
             return;
         }
 
-        double t = smooth ? Math.Min(1, (now - start) / 490d) : 1;
-        current = from + (active - from) * (1 - Math.Pow(1 - t, 4));
-        bool moving = (t < 1 && from != active) || fade != goal;
+        current = LyricTiming.Cursor(lines, index, sec, smooth);
+        bool moving = current != index || fade != goal;
         bool tint = !pause && active >= 0 && goal > 0 && sec < Verse.Finish(lines, active, media.Length);
         frames.Interval = moving || tint ? 0 : pause ? 30 : 85;
         if (drawn != active || moving || tint || !shown || !pause && art.NeedsFinal)
         {
-            art.Draw(view, lines, current, active, sec, media.Length, Height, fade, moving);
+            art.Draw(view, lines, current, current > index ? index + 1 : index, sec, media.Length, Height, fade, moving);
             if (!shown)
             {
                 Position();

@@ -124,6 +124,16 @@ sealed class Music : IDisposable
         }
     }
 
+    long lastTimeline;
+    void OnTimeline(Windows.Media.Control.GlobalSystemMediaTransportControlsSession sender, Windows.Media.Control.TimelinePropertiesChangedEventArgs args)
+    {
+        long stamp = Stopwatch.GetTimestamp();
+        if (stamp - System.Threading.Interlocked.Read(ref lastTimeline) < Stopwatch.Frequency / 8)
+            return;
+        System.Threading.Interlocked.Exchange(ref lastTimeline, stamp);
+        OnPlayback(sender, null);
+    }
+
     void Watch(Windows.Media.Control.GlobalSystemMediaTransportControlsSession session)
     {
         if (watched != null)
@@ -131,6 +141,7 @@ sealed class Music : IDisposable
             {
                 watched.MediaPropertiesChanged -= OnTrack;
                 watched.PlaybackInfoChanged -= OnPlayback;
+                watched.TimelinePropertiesChanged -= OnTimeline;
             }
             catch
             {
@@ -142,6 +153,7 @@ sealed class Music : IDisposable
             {
                 session.MediaPropertiesChanged += OnTrack;
                 session.PlaybackInfoChanged += OnPlayback;
+                session.TimelinePropertiesChanged += OnTimeline;
             }
             catch
             {
@@ -238,6 +250,16 @@ sealed class Music : IDisposable
         }
     }
 
+    readonly LyricClock lyricClock = new LyricClock();
+    double lyricCorrection;
+    public double LyricTime
+    {
+        get
+        {
+            return Math.Max(0, Math.Min(Length, Now + lyricCorrection));
+        }
+    }
+
     public double Now
     {
         get
@@ -256,7 +278,7 @@ sealed class Music : IDisposable
         {
             string title = "暂无播放", by = "轻点打开播放器", key = "", source = "";
             string singer = "";
-            bool play = false, has = false;
+            bool play = false, has = false, coarse = false;
             long stamp = Stopwatch.GetTimestamp();
             DateTime when = DateTime.UtcNow;
             double pos = 0, len = 0;
@@ -324,6 +346,7 @@ sealed class Music : IDisposable
                     {
                         len = Math.Max(0, (time.EndTime - time.StartTime).TotalSeconds);
                         pos = (time.Position - time.StartTime).TotalSeconds;
+                        coarse = play && len > 0 && source.IndexOf("AppleMusic", StringComparison.OrdinalIgnoreCase) >= 0 && Math.Abs(pos - Math.Round(pos)) < .00001;
                         if (play)
                         {
                             double lag = (DateTimeOffset.UtcNow - time.LastUpdatedTime).TotalSeconds;
@@ -365,13 +388,16 @@ sealed class Music : IDisposable
                             lastKey = key;
                         }
 
-                        if (play && Playing && Source == source && Title == title && Singer == singer && Math.Abs(Length - len) < .01 && sampled != 0)
+                        bool continuous = play && Playing && Source == source && Title == title && Singer == singer && Math.Abs(Length - len) < .01 && sampled != 0;
+                        double estimate = lyricClock.Observe(pos, stamp / (double)Stopwatch.Frequency, coarse, continuous);
+                        if (continuous)
                         {
                             double expected = Position + (stamp - sampled) / (double)Stopwatch.Frequency;
                             if (Math.Abs(expected - pos) < .095)
                                 pos = expected + (pos - expected) * .14;
                         }
 
+                        lyricCorrection = coarse ? estimate - pos : 0;
                         sampled = stamp;
                         Source = source;
                         Singer = singer;
