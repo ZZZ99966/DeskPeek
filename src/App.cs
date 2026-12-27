@@ -53,7 +53,10 @@ sealed class DeskPeek : Form
         {
             try
             {
-                if (File.Exists(startup))
+                dynamic task = LoginTask();
+                if (task != null)
+                    task.Enabled = !(bool)task.Enabled;
+                else if (File.Exists(startup))
                     File.Move(startup, disabled);
                 else
                     File.Move(disabled, startup);
@@ -72,10 +75,31 @@ sealed class DeskPeek : Form
         };
     }
 
+    // Only query Task Scheduler on demand, never on the login path.
+    static dynamic LoginTask()
+    {
+        try
+        {
+            dynamic svc = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+            svc.Connect();
+            string sid = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+            dynamic task = svc.GetFolder(@"\").GetTask("DeskPeek - " + sid);
+            dynamic actions = task.Definition.Actions;
+            if (actions.Count == 1 && String.Equals((string)actions[1].Path, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase)
+                && (string)actions[1].Arguments == "--login")
+                return task;
+        }
+        catch (Exception) { }
+        return null;
+    }
+
+    readonly Stopwatch startupTime = Stopwatch.StartNew();
+
     void MenuAtMouse()
     {
-        login.Checked = File.Exists(startup);
-        login.Enabled = login.Checked || File.Exists(disabled);
+        dynamic task = LoginTask();
+        login.Checked = task != null ? (bool)task.Enabled : File.Exists(startup);
+        login.Enabled = task != null || login.Checked || File.Exists(disabled);
         Native.SetForegroundWindow(Handle);
         menu.Show(Cursor.Position);
     }
@@ -84,6 +108,9 @@ sealed class DeskPeek : Form
     {
         IntPtr list;
         IntPtr parent = DesktopView.View(out list);
+        // Explorer may still be creating the desktop or changing wallpaper hosts.
+        int interval = startupTime.ElapsedMilliseconds < 45000 ? (parent == IntPtr.Zero ? 150 : 500) : 2500;
+        if (clock.Interval != interval) clock.Interval = interval;
         iconsVisible = list != IntPtr.Zero && Native.IsWindowVisible(list);
         var area = Screen.PrimaryScreen.WorkingArea;
         location = new Point(area.Left + (area.Width - Theme.W) / 2, area.Top + Math.Max(0, Math.Min((int)(area.Height * .29), area.Height - panel.Height - 10)));
@@ -283,9 +310,9 @@ sealed class DeskPeek : Form
             }
         }
 
-        Scan();
         Place();
         clock.Start();
+        Scan();
         panel.preview = true;
         panel.Opacity = 0;
         panel.Pop(location, iconsVisible);
