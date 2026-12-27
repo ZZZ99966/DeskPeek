@@ -249,9 +249,10 @@ sealed class Center
 
     void Transport(Graphics g, int x, int id)
     {
-        int y = 360 - (int)(2 * fx.hover[id]) + (int)(3 * fx.pressure[id]);
+        int y = 366 - (int)(2 * fx.hover[id]) + (int)(3 * fx.pressure[id]);
         if (id == 3)
         {
+            Aurora.Pulse(g, x, y, 51, 31, true);
             Glass.Dot(g, x - 23, y - 23, 46, hover == 3 ? accent : light);
             if (!sample && media.Playing)
             {
@@ -276,16 +277,13 @@ sealed class Center
         var bounds = new Rectangle(17, 184, 302, 269);
         using (var outline = Theme.Round(bounds, 46))
         {
-            var state = g.Save();
-            g.SetClip(outline);
-            using (var bg = new LinearGradientBrush(bounds, Color.FromArgb(110, 12, 13, 21), Color.FromArgb(70, 13, 14, 18), 82f))
-                g.FillRectangle(bg, bounds);
-            g.Restore(state);
+            using (var wash = new SolidBrush(Color.FromArgb(8, 199, 145, 255)))
+                g.FillPath(wash, outline);
             using (var pen = new Pen(hover == 22 ? A(132) : White(31), 1))
                 g.DrawPath(pen, outline);
         }
 
-        var artBox = new Rectangle(33, 202, 71, 71);
+        var artBox = new Rectangle(33, 199, 66, 66);
         using (var mask = Theme.Round(artBox, 29))
         {
             var st = g.Save();
@@ -299,26 +297,26 @@ sealed class Center
                 for (int i = 0; i < 8; i++)
                     using (var p = new Pen(A(84), 1))
                         g.DrawBezier(p, 25, 249 + i * 4, 50, 198 + i * 6, 84, 274 - i * 2, 106, 211 + i * 5);
-                T(g, "\uE8D6", symbols, light, 33, 202, 71, 71, 1);
+                T(g, "\uE8D6", symbols, light, 33, 199, 66, 66, 1);
             }
 
             g.Restore(st);
         }
 
-        T(g, sample ? "Apple Music" : Jump.PlayerLabel(media.Source), Glass.num, gray, 116, 200, 148, 21);
-        Arrow(g, 294, 211, hover == 22 ? accent : gray);
-        T(g, sample ? "暂无播放" : media.Title, dateFace, light, 115, 223, 184, 26);
-        T(g, sample ? "打开播放器，开始聆听" : media.Artist, Glass.small, gray, 116, 251, 183, 22);
+        T(g, sample ? "Apple Music" : Jump.PlayerLabel(media.Source), Glass.num, gray, 112, 196, 148, 21);
+        Arrow(g, 294, 206, hover == 22 ? accent : gray);
+        T(g, sample ? "暂无播放" : media.Title, dateFace, light, 111, 217, 188, 26);
+        T(g, sample ? "打开播放器，开始聆听" : media.Artist, Glass.small, gray, 112, 243, 187, 22);
         double elapsed = sample ? 0 : media.Now, length = sample ? 0 : media.Length;
-        Glass.Rect(g, 34, 292, 268, 4, 2, White(42));
+        Glass.Rect(g, 34, 317, 268, 4, 2, White(42));
         if (length > 0)
         {
-            int done = (int)(268 * elapsed / length);
+            int done = (int)(268 * Math.Min(1, Math.Max(0, elapsed / length)));
             if (done > 0)
-                Glass.Rect(g, 34, 292, done, 4, 2, light);
-            Glass.Dot(g, 30 + done, 290, 8, accent);
-            T(g, TimeAt(elapsed), Glass.tiny, gray, 32, 298, 100, 20);
-            T(g, TimeAt(length), Glass.tiny, gray, 205, 298, 99, 20, 2);
+                Glass.Rect(g, 34, 317, done, 4, 2, Color.FromArgb(223, 186, 255));
+            Glass.Dot(g, 30 + done, 315, 8, accent);
+            T(g, TimeAt(elapsed), Glass.tiny, gray, 32, 324, 100, 20);
+            T(g, TimeAt(length), Glass.tiny, gray, 205, 324, 99, 20, 2);
         }
 
         Transport(g, 99, 2);
@@ -463,6 +461,7 @@ sealed class Center
         }
     }
 
+    public double phase;
     public void Curves(Graphics g)
     {
         var st = g.Save();
@@ -480,11 +479,11 @@ sealed class Center
     public Bitmap Draw(int opacity, bool noWaves = false)
     {
         int h = expanded ? Height : Mini;
-        int strength = Math.Min(226, opacity + 29);
         var b = Glass.Canvas(Width, h);
         using (var g = Glass.G(b))
         {
-            Glass.Surface(g, Width, h, 27, strength);
+            if (!noWaves)
+                Aurora.Background(g, h, opacity, phase);
             if (expanded)
             {
                 if (h != Full)

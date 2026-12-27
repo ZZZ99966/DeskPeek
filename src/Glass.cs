@@ -10,7 +10,6 @@ using System.Runtime.InteropServices;
 static class Glass
 {
     public static readonly Color bright = Color.FromArgb(247, 249, 252), quiet = Color.FromArgb(198, 203, 213), dim = Color.FromArgb(165, 171, 184), mint = Color.FromArgb(213, 124, 250);
-    static readonly Dictionary<int, Bitmap> surfaces = new Dictionary<int, Bitmap>();
     public static readonly Font text = new Font("Microsoft YaHei UI", 14, FontStyle.Regular, GraphicsUnit.Pixel), small = new Font("Microsoft YaHei UI", 12, FontStyle.Regular, GraphicsUnit.Pixel), bold = new Font("Microsoft YaHei UI", 15, FontStyle.Bold, GraphicsUnit.Pixel), clock = new Font("Segoe UI Semilight", 42, GraphicsUnit.Pixel), num = new Font("Segoe UI", 13, FontStyle.Regular, GraphicsUnit.Pixel), tiny = new Font("Segoe UI", 11, FontStyle.Regular, GraphicsUnit.Pixel), glyph = new Font("Segoe MDL2 Assets", 17, GraphicsUnit.Pixel);
     public static Color W(int a)
     {
@@ -114,77 +113,6 @@ static class Glass
         }
     }
 
-    public static void Surface(Graphics g, int w, int h, int r, int opacity)
-    {
-        int id = h * 1000 + opacity;
-        Bitmap b;
-        if (!surfaces.TryGetValue(id, out b))
-        {
-            b = Canvas(w, h);
-            using (var graphics = G(b))
-                BuildSurface(graphics, w, h, r, opacity);
-            surfaces.Add(id, b);
-        }
-
-        g.DrawImageUnscaled(b, 0, 0);
-    }
-
-    static void BuildSurface(Graphics g, int w, int h, int r, int opacity)
-    {
-        var box = new Rectangle(1, 1, w - 3, h - 3);
-        using (var p = Theme.Round(box, r * 2))
-        {
-            using (var brush = new LinearGradientBrush(box, Color.FromArgb(opacity + 22, 55, 59, 67), Color.FromArgb(opacity, 22, 24, 30), 69f))
-            {
-                brush.InterpolationColors = new ColorBlend
-                {
-                    Positions = new float[]
-                    {
-                        0,
-                        .35f,
-                        1
-                    },
-                    Colors = new[]
-                    {
-                        Color.FromArgb(opacity + 22, 49, 49, 57),
-                        Color.FromArgb(opacity, 33, 33, 40),
-                        Color.FromArgb(opacity + 12, 24, 24, 31)
-                    }
-                };
-                g.FillPath(brush, p);
-            }
-
-            var st = g.Save();
-            g.SetClip(p);
-            using (var glow = new GraphicsPath())
-            {
-                glow.AddEllipse(-w / 3, -95, w, 190);
-                using (var b = new PathGradientBrush(glow))
-                {
-                    b.CenterColor = Color.FromArgb(16, 231, 236, 255);
-                    b.SurroundColors = new[]
-                    {
-                        W(0)
-                    };
-                    g.FillPath(b, glow);
-                }
-            }
-
-            var rand = new Random(647);
-            using (var grain = new SolidBrush(W(6)))
-            {
-                g.SmoothingMode = SmoothingMode.None;
-                for (int i = 0; i < w * h / 32; i++)
-                    g.FillRectangle(grain, rand.Next(w), rand.Next(h), 1, 1);
-            }
-
-            g.Restore(st);
-            using (var rim = new LinearGradientBrush(box, W(114), W(28), 72f))
-            using (var pen = new Pen(rim, 1.05f))
-                g.DrawPath(pen, p);
-        }
-    }
-
     public static void Chevron(Graphics g, int x, int y, bool expanded)
     {
         int offset = expanded ? -3 : 3;
@@ -192,21 +120,13 @@ static class Glass
         Line(g, quiet, 1.65f, x, y + offset, x + 6, y - offset / 2);
     }
 
-    public static Bitmap Search(int alpha, float glow = 0, float press = 0)
+    public static Bitmap Search(int alpha, float glow = 0, float press = 0, double phase = 0)
     {
-        var b = Canvas(Theme.W, Theme.H);
+        var b = Canvas(Theme.W + 2 * Aurora.Pad, Theme.H + 2 * Aurora.Pad);
         using (var g = G(b))
         {
-            Surface(g, b.Width, b.Height, 28, alpha);
-            if (glow > 0 || press > 0)
-            {
-                using (var path = Theme.Round(new Rectangle(2, 2, b.Width - 5, b.Height - 5), 54))
-                using (var rim = new Pen(Color.FromArgb((int)(100 * glow + 60 * press), mint), 1.05f))
-                    g.DrawPath(rim, path);
-                int radius = 12 + (int)(glow * 7 - press * 4);
-                Dot(g, 31 - radius, 28 - radius, 2 * radius, Color.FromArgb((int)(22 * glow + 22 * press), mint));
-            }
-
+            g.TranslateTransform(Aurora.Pad, Aurora.Pad);
+            Aurora.SearchRim(g, alpha, phase, glow, press);
             var beforeIcon = g.Save();
             g.TranslateTransform(31, 28);
             float factor = 1 + .08f * glow - .13f * press;
@@ -235,28 +155,6 @@ static class Glass
                 Rect(g, x, 17, w, 24, 7, W(13), 35);
                 Text(g, key, num, quiet, x, 16, w, 25, 1);
                 x += w + 5;
-            }
-
-            int reach = 87 + (int)(117 * glow + 24 * press);
-            using (var wave = new LinearGradientBrush(new Point(264 - reach, 54), new Point(264 + reach, 54), Color.Transparent, mint))
-            {
-                wave.InterpolationColors = new ColorBlend
-                {
-                    Positions = new float[]
-                    {
-                        0,
-                        .5f,
-                        1
-                    },
-                    Colors = new[]
-                    {
-                        Color.FromArgb(0, mint),
-                        Color.FromArgb(165, mint),
-                        Color.FromArgb(0, mint)
-                    }
-                };
-                using (var pen = new Pen(wave, 1.6f))
-                    g.DrawLine(pen, 264 - reach, 55, 264 + reach, 55);
             }
         }
 

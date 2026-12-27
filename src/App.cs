@@ -85,16 +85,17 @@ sealed class DeskPeek : Form
             string sid = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
             dynamic task = svc.GetFolder(@"\").GetTask("DeskPeek - " + sid);
             dynamic actions = task.Definition.Actions;
-            if (actions.Count == 1 && String.Equals((string)actions[1].Path, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase)
-                && (string)actions[1].Arguments == "--login")
+            if (actions.Count == 1 && String.Equals((string)actions[1].Path, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase) && (string)actions[1].Arguments == "--login")
                 return task;
         }
-        catch (Exception) { }
+        catch (Exception)
+        {
+        }
+
         return null;
     }
 
     readonly Stopwatch startupTime = Stopwatch.StartNew();
-
     void MenuAtMouse()
     {
         dynamic task = LoginTask();
@@ -110,7 +111,8 @@ sealed class DeskPeek : Form
         IntPtr parent = DesktopView.View(out list);
         // Explorer may still be creating the desktop or changing wallpaper hosts.
         int interval = startupTime.ElapsedMilliseconds < 45000 ? (parent == IntPtr.Zero ? 150 : 500) : 2500;
-        if (clock.Interval != interval) clock.Interval = interval;
+        if (clock.Interval != interval)
+            clock.Interval = interval;
         iconsVisible = list != IntPtr.Zero && Native.IsWindowVisible(list);
         var area = Screen.PrimaryScreen.WorkingArea;
         location = new Point(area.Left + (area.Width - Theme.W) / 2, area.Top + Math.Max(0, Math.Min((int)(area.Height * .29), area.Height - panel.Height - 10)));
@@ -401,11 +403,30 @@ sealed class DeskPeek : Form
             if (hits.Count != 30 || sum != 3)
                 return 6;
             using (var b = center.Draw(149))
-                if (b.Height != center.Height)
+                if (b.Height != center.Height || b.GetPixel(0, center.Height / 2).A != 0 || b.GetPixel(2, 2).A != 0)
                     return 7;
             using (var b = Glass.Search(149, 1, .25f))
-                if (b.Width != Theme.W)
+                if (b.Width != Theme.W + 2 * Aurora.Pad || b.GetPixel(0, 0).A != 0)
                     return 8;
+            using (var first = Glass.Canvas(336, 330))
+            using (var second = Glass.Canvas(336, 330))
+            using (var g1 = Glass.G(first))
+            using (var g2 = Glass.G(second))
+            {
+                for (int j = 0; j < 12; j++)
+                    center.fx.lines[j] = .55;
+                center.fx.Waves(g1);
+                center.fx.bend = 1.5;
+                center.fx.Waves(g2);
+                int differences = 0;
+                for (int y = 265; y <= 315; y += 2)
+                    for (int x = 32; x < 304; x += 3)
+                        if (first.GetPixel(x, y) != second.GetPixel(x, y))
+                            differences++;
+                if (differences < 60)
+                    return 9;
+            }
+
             c.Stop();
         }
 

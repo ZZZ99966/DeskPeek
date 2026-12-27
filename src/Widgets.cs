@@ -75,19 +75,18 @@ sealed class DesktopWidgets : IDisposable
         bool live = requested && canSee;
         analyzer.Enable(live);
         bool searchChanged;
-        bool idleBefore = fx.QuietUI;
         bool redraw = fx.Step(analyzer, live, effectsOn, dt, out searchChanged);
         if (searchChanged)
-            bar.Set(Glass.Search(Alpha, fx.search, fx.click));
+            DrawBar();
         if (redraw)
         {
-            if (center.expanded && side.Handle != IntPtr.Zero && underlay != null && fx.target < 0 && fx.QuietUI && idleBefore)
+            if (center.expanded && side.Handle != IntPtr.Zero && underlay != null && !fx.feedbackChanged)
                 side.Flow(center, underlay);
             else
                 DrawSide();
         }
 
-        int next = live ? 32 : 25;
+        int next = live ? 30 : 25;
         if (fx.Settled && fx.hold < 0 && !fx.press)
         {
             if (!requested)
@@ -127,6 +126,14 @@ sealed class DesktopWidgets : IDisposable
         {
             effectsOn = effects.Checked;
             picker.effects = effectsOn;
+            drift.Enabled = effectsOn && parent != IntPtr.Zero;
+            if (!effectsOn)
+            {
+                center.phase = 0;
+                DrawBar();
+                DrawSide();
+            }
+
             Save();
             Kick();
         };
@@ -212,7 +219,8 @@ sealed class DesktopWidgets : IDisposable
         menu = context;
         center.media = new Music(c, PlayState);
         Load();
-        bar.Set(Glass.Search(Alpha));
+        DrawBar();
+        drift.Tick += (s, e) => Drift();
         animation.Tick += (sender, args) => Animate();
         picker.effects = effectsOn;
         bar.down = p =>
@@ -409,15 +417,15 @@ sealed class DesktopWidgets : IDisposable
     public void AttachMenu(ContextMenuStrip strip)
     {
         strip.Items.Add("日期和时间设置", null, (s, e) => Jump.Go(31, center.media, items));
-        var choices = new ToolStripMenuItem("玻璃浓度");
+        var choices = new ToolStripMenuItem("紫色光晕");
         for (int i = 0; i < 3; i++)
         {
             int n = i;
-            var item = new ToolStripMenuItem(new[] { "轻透", "柔雾", "深色" }[i]);
+            var item = new ToolStripMenuItem(new[] { "微光", "柔光", "浓光" }[i]);
             item.Click += (s, e) =>
             {
                 level = n;
-                bar.Set(Glass.Search(Alpha));
+                DrawBar();
                 DrawSide();
                 Save();
             };
@@ -591,7 +599,8 @@ sealed class DesktopWidgets : IDisposable
             ticker.Start();
         }
 
-        bar.Place(parent, location);
+        drift.Enabled = effectsOn && parent != IntPtr.Zero;
+        bar.Place(parent, new Point(location.X - Aurora.Pad, location.Y - Aurora.Pad));
         side.Place(parent, Corner);
     }
 
@@ -619,18 +628,75 @@ sealed class DesktopWidgets : IDisposable
             DrawSide();
     }
 
+    readonly Timer drift = new Timer
+    {
+        Interval = 75
+    };
+    Bitmap controls;
+    long lastVisibility;
+    bool seeSide, seeBar;
+    void DrawBar()
+    {
+        bar.Set(Glass.Search(Alpha, center.fx.search, center.fx.click, center.phase));
+    }
+
+    bool VisibleAt(Pane pane, Point pt, int dx, int dy)
+    {
+        pt.Offset(dx, dy);
+        return pane.Handle != IntPtr.Zero && WindowFromPoint(pt) == pane.Handle;
+    }
+
+    void Drift()
+    {
+        if (!effectsOn || animate || parent == IntPtr.Zero || paging.Enabled)
+            return;
+        long now = animationClock.ElapsedMilliseconds;
+        if (now - lastVisibility >= 360 || lastVisibility == 0)
+        {
+            lastVisibility = now;
+            seeBar = VisibleAt(bar, location, Theme.W / 2, Theme.H / 2);
+            seeSide = VisibleAt(side, Corner, 134, 40) || (center.expanded && (VisibleAt(side, Corner, 166, center.Height * 290 / Center.Full) || VisibleAt(side, Corner, 205, center.Height * 784 / Center.Full)));
+            drift.Interval = seeBar || seeSide ? 75 : 410;
+        }
+
+        if (!seeBar && !seeSide)
+            return;
+        center.phase = now * .00037;
+        if (seeBar)
+            DrawBar();
+        if (seeSide && controls != null)
+            Compose();
+    }
+
+    // Static text and icons stay cached while the light moves. The faster audio
+    // path restores just the narrow strip under the waveform from this snapshot.
+    void Compose()
+    {
+        if (underlay == null || underlay.Size != controls.Size)
+        {
+            if (underlay != null)
+                underlay.Dispose();
+            underlay = Glass.Canvas(controls.Width, controls.Height);
+        }
+
+        using (var g = Glass.G(underlay))
+        {
+            g.Clear(Color.Transparent);
+            Aurora.Background(g, controls.Height, Alpha, center.phase);
+            g.DrawImageUnscaled(controls, 0, 0);
+        }
+
+        side.Flow(center, underlay, true);
+    }
+
     void DrawSide()
     {
         if (animate)
             return;
-        if (underlay != null)
-            underlay.Dispose();
-        underlay = center.Draw(Alpha, true);
-        var b = (Bitmap)underlay.Clone();
-        if (center.expanded)
-            using (var g = Glass.G(b))
-                center.Curves(g);
-        side.Set(b);
+        if (controls != null)
+            controls.Dispose();
+        controls = center.Draw(Alpha, true);
+        Compose();
         previous = State();
     }
 
@@ -695,6 +761,9 @@ sealed class DesktopWidgets : IDisposable
 
     public void Dispose()
     {
+        drift.Dispose();
+        if (controls != null)
+            controls.Dispose();
         paging.Dispose();
         ticker.Dispose();
         slide.Dispose();

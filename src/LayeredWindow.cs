@@ -62,19 +62,30 @@ sealed class Pane : NativeWindow, IDisposable
             Paint();
     }
 
-    public void Flow(Center center, Bitmap scene)
+    public void Flow(Center center, Bitmap scene, bool full = false)
     {
-        if (art == null || art.Size != scene.Size || art.Height == Center.Mini)
-            return;
-        int top = art.Height * 182 / Center.Full;
-        var clip = new Rectangle(159, top, 163, art.Height * 118 / Center.Full + 2);
+        if (art == null || art.Size != scene.Size)
+        {
+            if (!full)
+                return;
+            if (art != null)
+                art.Dispose();
+            art = Glass.Canvas(scene.Width, scene.Height);
+        }
+
         using (var g = Glass.G(art))
         {
-            g.SetClip(clip);
+            if (!full)
+            {
+                int top = art.Height * 261 / Center.Full;
+                g.SetClip(new Rectangle(20, top, 296, art.Height * 56 / Center.Full + 3));
+            }
+
             g.CompositingMode = CompositingMode.SourceCopy;
             g.DrawImageUnscaled(scene, 0, 0);
             g.CompositingMode = CompositingMode.SourceOver;
-            center.Curves(g);
+            if (center.expanded)
+                center.Curves(g);
         }
 
         if (Handle != IntPtr.Zero)

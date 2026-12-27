@@ -23,6 +23,7 @@ sealed class Motion
         return Math.Abs(goal - v) < .012f ? goal : v;
     }
 
+    public bool feedbackChanged;
     public bool Step(Spectrum spectrum, bool active, bool smooth, double dt, out bool searchChanged)
     {
         bool changed = false;
@@ -41,6 +42,7 @@ sealed class Motion
                 changed = true;
         }
 
+        feedbackChanged = changed;
         if (active)
             spectrum.CopyTo(read);
         double peak = 0;
@@ -58,22 +60,11 @@ sealed class Motion
 
         if (peak > .012)
         {
-            bend += dt * .003 * peak;
+            bend += dt * (.00115 + .0038 * peak);
             changed = true;
         }
 
         return changed;
-    }
-
-    public bool QuietUI
-    {
-        get
-        {
-            for (int i = 1; i < hover.Length; i++)
-                if (hover[i] != 0 || pressure[i] != 0)
-                    return false;
-            return true;
-        }
     }
 
     public bool Settled
@@ -94,16 +85,118 @@ sealed class Motion
 
     public void Waves(Graphics g)
     {
+        // Frequency maps left to right. Interpolate neighboring FFT bands and use
+        // their energy to drive a continuous travelling ribbon, not a timer loop.
+        const int count = 112;
+        double peak = 0, bass = (lines[0] + lines[1] + lines[2]) / 3;
+        for (int i = 0; i < 12; i++)
+            peak = Math.Max(peak, lines[i]);
+        double energy = Math.Sqrt(peak);
+        double t = bend;
+        var state = g.Save();
+        g.InterpolationMode = InterpolationMode.Bilinear;
+        if (energy > .01)
+        {
+            Aurora.Pulse(g, 150 + 48 * Math.Sin(t), 290, 110, 15 + energy * 14, false);
+            Aurora.Pulse(g, 213 + 26 * Math.Cos(t), 290, 79, 11 + energy * 14, true);
+        }
+
+        var pts = new PointF[count + 1];
+        var a = new double[count + 1];
+        var b = new double[count + 1];
+        var rest = new double[count + 1];
+        for (int j = 0; j <= count; j++)
+        {
+            double u = j / (double)count;
+            double index = u * 11;
+            int k = Math.Min(10, (int)index);
+            double f = index - k;
+            f = f * f * (3 - 2 * f);
+            double v = Math.Sqrt(lines[k] * (1 - f) + lines[k + 1] * f);
+            double mask = Math.Sin(Math.PI * u);
+            double amp = mask * (3.2 + v * 14 + energy * 3.2 + bass * 2);
+            double angle = u * 10.7;
+            rest[j] = 2.4 * Math.Sin(angle - .6) * mask;
+            a[j] = amp * (.73 * Math.Sin(angle - t) + .25 * Math.Sin(19 * u - t * 1.53 + .8));
+            b[j] = amp * (.73 * Math.Sin(angle - t + 2.35) + .26 * Math.Sin(22 * u - t * .84));
+        }
+
         for (int i = 0; i < 12; i++)
         {
-            double v = lines[i] * .66 + .17 * (lines[Math.Max(i - 1, 0)] + lines[Math.Min(i + 1, 11)]);
-            double lo = (lines[0] + lines[1] + lines[2]) / 3;
-            float sway = (float)(v * (16 + 10 * Math.Sin(bend + i * .43)) + lo * 6);
-            float lift = (float)(v * (15 + 11 * Math.Cos(bend + i * .57)));
-            int intensity = Math.Min(120, 15 + i + (int)(v * 97 + hover[22] * 12));
-            using (var pen = new Pen(Color.FromArgb(intensity, Glass.mint), .84f + (float)v * .52f))
-                g.DrawBezier(pen, 170 + i * 7, 176, 178 + sway, 209 + i * 4 - lift, 321 - i * 2 - sway * .66f, 161 + i * 9 + sway, 330, 228 + i * 6 - lift * .7f);
+            double layer = i / 11d;
+            for (int j = 0; j <= count; j++)
+            {
+                double u = j / (double)count;
+                double y = rest[j] + a[j] * (1 - layer) + b[j] * layer + Math.Sin(Math.PI * u) * Math.Sin(layer * Math.PI) * (2 + energy * 3) * Math.Cos(u * 14 + layer * 3 - t);
+                pts[j] = new PointF(31 + j * 274f / count, 290 + (float)y);
+            }
+
+            int alpha = (int)((i == 0 || i == 11 ? 120 : 37) + energy * (i == 0 || i == 11 ? 114 : 64) + hover[22] * 14);
+            using (var brush = new LinearGradientBrush(new Point(30, 0), new Point(306, 0), Glass.mint, Glass.bright))
+            {
+                brush.InterpolationColors = new ColorBlend
+                {
+                    Positions = new[]
+                    {
+                        0f,
+                        .19f,
+                        .46f,
+                        .76f,
+                        1f
+                    },
+                    Colors = new[]
+                    {
+                        Color.FromArgb(0, 132, 107, 255),
+                        Color.FromArgb(alpha, 154, 119, 255),
+                        Color.FromArgb(alpha, 232, 192, 255),
+                        Color.FromArgb(alpha, 218, 104, 255),
+                        Color.FromArgb(0, 174, 99, 255)
+                    }
+                };
+                using (var pen = new Pen(brush, i == 0 || i == 11 ? 1.32f : .83f))
+                {
+                    pen.LineJoin = LineJoin.Round;
+                    g.DrawLines(pen, pts);
+                }
+
+                // A narrow travelling highlight, advancing only with band energy.
+                if ((i == 0 || i == 11) && energy > .03)
+                {
+                    double pos = (.132 * t + (i == 0 ? 0 : .55)) % 1;
+                    int spot = (int)(pos * count);
+                    double fade = Math.Sin(Math.PI * pos) * energy;
+                    Aurora.Pulse(g, pts[spot].X, pts[spot].Y, 26 * fade + 1, 6 * fade + 1, true);
+                    using (var beam = new LinearGradientBrush(new PointF(pts[spot].X - 32, 0), new PointF(pts[spot].X + 32, 0), Color.Transparent, Color.Transparent))
+                    {
+                        var white = Color.FromArgb((int)(198 * fade), 250, 231, 255);
+                        beam.InterpolationColors = new ColorBlend
+                        {
+                            Positions = new[]
+                            {
+                                0f,
+                                .5f,
+                                1f
+                            },
+                            Colors = new[]
+                            {
+                                Color.FromArgb(0, white),
+                                white,
+                                Color.FromArgb(0, white)
+                            }
+                        };
+                        using (var trace = new Pen(beam, 1.15f))
+                        {
+                            int start = Math.Max(0, spot - 12), end = Math.Min(count, spot + 12);
+                            var portion = new PointF[end - start + 1];
+                            Array.Copy(pts, start, portion, 0, portion.Length);
+                            g.DrawLines(trace, portion);
+                        }
+                    }
+                }
+            }
         }
+
+        g.Restore(state);
     }
 
     public void Feedback(Graphics g, bool expanded)
@@ -149,13 +242,13 @@ sealed class Motion
                         rad = 19;
                         break;
                     case 22:
-                        r = new Rectangle(25, 193, 286, 124);
+                        r = new Rectangle(25, 193, 286, 120);
                         rad = 18;
                         break;
                     case 2:
                     case 3:
                     case 4:
-                        r = new Rectangle(74 + 69 * (id - 2), 335, 50, 50);
+                        r = new Rectangle(74 + 69 * (id - 2), 341, 50, 50);
                         rad = 25;
                         break;
                     case 5:
