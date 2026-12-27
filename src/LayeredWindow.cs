@@ -67,6 +67,12 @@ sealed class Pane : NativeWindow, IDisposable
     [DllImport("gdi32.dll")]
     static extern IntPtr CreateDIBSection(IntPtr dc, ref Header header, uint use, out IntPtr pixels, IntPtr file, uint offset);
     IntPtr memory, dib, previous;
+    public void Trim()
+    {
+        if (Handle == IntPtr.Zero)
+            ReleaseSurface();
+    }
+
     void ReleaseSurface()
     {
         if (art != null)

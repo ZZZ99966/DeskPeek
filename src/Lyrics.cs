@@ -193,7 +193,7 @@ static class Lyrics
         string artist = Regex.Split(by, @"\s+[—–]\s+")[0].Trim();
         string url = "https://lrclib.net/api/get?artist_name=" + Uri.EscapeDataString(artist) + "&track_name=" + Uri.EscapeDataString(title) + "&duration=" + Math.Round(duration).ToString(CultureInfo.InvariantCulture);
         var request = (HttpWebRequest)WebRequest.Create(url);
-        request.UserAgent = "DeskPeek/2.0 (https://github.com/ZZZ99966/DeskPeek)";
+        request.UserAgent = "DeskPeek/2.2 (https://github.com/ZZZ99966/DeskPeek)";
         request.Timeout = request.ReadWriteTimeout = 5500;
         request.AllowAutoRedirect = false;
         request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;

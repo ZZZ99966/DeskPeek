@@ -41,6 +41,8 @@ sealed partial class DesktopWidgets : IDisposable
 
     void Kick()
     {
+        if (resting)
+            return;
         if (animation.Enabled && animation.Interval > 32)
             animation.Interval = 0;
         if (!animation.Enabled)
@@ -239,6 +241,7 @@ sealed partial class DesktopWidgets : IDisposable
         center.media = new Music(c, PlayState);
         Load();
         InitializeStudio();
+        visibility.Tick += (s, e) => ProbeDesktop();
         FrameTimer.Present += Flush;
         DrawBar();
         drift.Tick += (s, e) => Drift();
@@ -246,6 +249,8 @@ sealed partial class DesktopWidgets : IDisposable
         picker.effects = effectsOn;
         bar.down = p =>
         {
+            if (resting)
+                SetRest(false);
             anchor = p;
             center.fx.press = true;
             center.fx.click = effectsOn ? 1 : 0;
@@ -301,6 +306,8 @@ sealed partial class DesktopWidgets : IDisposable
         {
             if (picker.Visible)
                 picker.Dismiss();
+            if (resting)
+                SetRest(false);
             press = p;
             hit = center.At(p);
             center.fx.hold = hit;
@@ -660,6 +667,16 @@ sealed partial class DesktopWidgets : IDisposable
         drift.Enabled = !resting && effectsOn && parent != IntPtr.Zero;
         bar.Place(parent, new Point(location.X - Aurora.Pad, location.Y - Aurora.Pad));
         side.Place(parent, Corner);
+        visibility.Enabled = parent != IntPtr.Zero;
+        if (parent == IntPtr.Zero)
+        {
+            SetRest(true);
+            if (!trimmed && animationClock.ElapsedMilliseconds - asleepAt >= 4000)
+                TrimCaches();
+            return;
+        }
+
+        ProbeDesktop();
     }
 
     public Point Popup()
@@ -688,10 +705,11 @@ sealed partial class DesktopWidgets : IDisposable
 
     readonly FrameTimer drift = new FrameTimer();
     Bitmap controls;
-    long lastVisibility;
     bool seeSide, seeBar;
     void DrawBar()
     {
+        if (resting)
+            return;
         if (FrameTimer.InFrame)
         {
             paintBar = true;
@@ -719,14 +737,6 @@ sealed partial class DesktopWidgets : IDisposable
         if (resting || !effectsOn || animate || parent == IntPtr.Zero)
             return;
         long now = animationClock.ElapsedMilliseconds;
-        if (now - lastVisibility >= 360 || lastVisibility == 0)
-        {
-            lastVisibility = now;
-            seeBar = VisibleAt(bar, location, Theme.W / 2, Theme.H / 2);
-            seeSide = VisibleAt(side, Corner, 134, 40) || (center.expanded && (VisibleAt(side, Corner, 166, center.Height * 290 / Center.Full) || VisibleAt(side, Corner, 205, center.Height * 784 / Center.Full)));
-            drift.Interval = seeBar || seeSide ? 0 : 320;
-        }
-
         if (!seeBar && !seeSide)
             return;
         center.phase = now * .00037;
@@ -758,6 +768,8 @@ sealed partial class DesktopWidgets : IDisposable
 
     void Flush()
     {
+        if (resting)
+            return;
         if (paintBar)
         {
             paintBar = false;
@@ -824,7 +836,7 @@ sealed partial class DesktopWidgets : IDisposable
 
     void DrawSide()
     {
-        if (animate)
+        if (animate || resting)
             return;
         if (FrameTimer.InFrame)
         {

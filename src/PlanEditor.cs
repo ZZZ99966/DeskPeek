@@ -149,6 +149,8 @@ sealed class PlanEditor : Form
             return;
         }
 
+        if (game && String.Equals(item.ProcessName, "cs2", StringComparison.OrdinalIgnoreCase) && !plan.Steps.Exists(x => x.Main))
+            item.Main = true;
         plan.Steps.Add(item);
         RefreshList(plan.Steps.Count - 1);
     }

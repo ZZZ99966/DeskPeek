@@ -33,7 +33,7 @@ class CabinetTests
         }
     }
 
-    static void CheckPaging(SearchPanel p)
+    static void CheckPaging(SearchPanel p, string root)
     {
         using (var host = new Form())
         using (var widgets = new DesktopWidgets(host, () =>
@@ -60,6 +60,7 @@ class CabinetTests
             side.up(new Point(91, c.Height * 960 / Center.Full));
             Pump();
             Expect(c.toolsPage == 1, "horizontal gesture opens tools");
+            widgets.CheckActivity(root);
         }
     }
 
@@ -177,7 +178,7 @@ class CabinetTests
                 p.Query("计划");
                 Shot(p, "search");
                 p.Dismiss();
-                CheckPaging(p);
+                CheckPaging(p, root);
                 StudioTests.Run(root, items);
                 InteractionTests.Check(root, items);
                 MotionTests.Run();

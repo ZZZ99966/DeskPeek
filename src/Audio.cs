@@ -112,7 +112,7 @@ sealed class Music : IDisposable
     {
         try
         {
-            if (!disposed)
+            if (!disposed && !Suspended)
                 host.BeginInvoke((Action)(() =>
                 {
                     if (!disposed)
@@ -167,6 +167,7 @@ sealed class Music : IDisposable
     public DateTime ReadAt;
     long sampled;
     volatile bool busy, disposed;
+    public volatile bool Suspended;
     string lastKey = "";
     readonly Control host;
     readonly Action changed;
@@ -271,7 +272,7 @@ sealed class Music : IDisposable
 
     public void Refresh()
     {
-        if (busy || disposed)
+        if (busy || disposed || Suspended)
             return;
         busy = true;
         System.Threading.ThreadPool.QueueUserWorkItem(_ =>

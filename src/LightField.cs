@@ -10,6 +10,12 @@ sealed class LightField
     const int step = 8, cols = Center.Width / step + 1;
     int[] pixels, mesh;
     int rows;
+    public void Trim()
+    {
+        pixels = mesh = null;
+        rows = 0;
+    }
+
     void Spot(double cx, double cy, double rx, double ry, bool warm)
     {
         if (rx <= 0 || ry <= 0)

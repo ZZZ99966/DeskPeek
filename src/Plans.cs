@@ -46,7 +46,38 @@ sealed class LaunchItem
             }
         }
 
+        if (path.EndsWith(".url", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                if (new FileInfo(path).Length <= 32768 && Array.Exists(File.ReadAllLines(path), line => System.Text.RegularExpressions.Regex.IsMatch(line.Trim(), @"(?i)^URL=steam://(?:rungameid|run)/730(?:/|$)")))
+                    e.ProcessName = "cs2";
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
+
         return e;
+    }
+
+    public bool MatchesProcess(string actual)
+    {
+        if (String.IsNullOrWhiteSpace(actual) || String.IsNullOrEmpty(ProcessName))
+            return false;
+        foreach (var raw in ProcessName.Split('|'))
+        {
+            var n = raw.Trim();
+            if (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                n = n.Substring(0, n.Length - 4);
+            if (String.Equals(n, actual, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
     }
 
     public bool Alive()

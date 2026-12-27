@@ -212,6 +212,15 @@ sealed class LyricView : IDisposable
         view.Place(parent, new Point(area.Left, area.Top + (area.Height - Height) / 2));
     }
 
+    public void Trim()
+    {
+        if (!shown)
+        {
+            art.Clear();
+            view.Trim();
+        }
+    }
+
     void Hide()
     {
         frames.Stop();

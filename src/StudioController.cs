@@ -66,6 +66,10 @@ sealed partial class DesktopWidgets
 
     void DisposeStudio()
     {
+        ending = true;
+        epoch++;
+        visibility.Dispose();
+        center.hardware.Dispose();
         morph.Dispose();
         progress.Dispose();
         lyrics.Dispose();
@@ -102,12 +106,19 @@ sealed partial class DesktopWidgets
         Save();
         origin = center.mix;
         started = animationClock.ElapsedMilliseconds;
-        morph.Start();
-        SetRest(false);
+        epoch++;
+        nextScan = nextHardware = 0;
+        if (!resting)
+            morph.Start();
+        else
+            center.mix = game ? 1 : 0;
+        if (!game)
+            center.hardware.Pause();
         if (game)
         {
             analyzer.Enable(false);
-            center.hardware.Sample();
+            if (!resting && seeSide && center.expanded)
+                SampleHardware();
         }
 
         Kick();
@@ -146,6 +157,8 @@ sealed partial class DesktopWidgets
             {
                 if (dialog.ShowDialog() == DialogResult.OK)
                 {
+                    epoch++;
+                    nextScan = 0;
                     studio.Plans[n] = dialog.plan;
                     SaveStudio();
                     DrawSide();
@@ -192,95 +205,5 @@ sealed partial class DesktopWidgets
         }
 
         bar.Present();
-    }
-
-    [DllImport("user32.dll")]
-    static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")]
-    static extern int GetWindowThreadProcessId(IntPtr window, out int id);
-    [DllImport("user32.dll")]
-    static extern bool GetWindowRect(IntPtr window, out Rectangle r);
-    static bool FullGame(LaunchItem item)
-    {
-        try
-        {
-            var w = GetForegroundWindow();
-            Rectangle rect;
-            if (!GetWindowRect(w, out rect))
-                return false;
-            var b = Screen.FromHandle(w).Bounds;
-            // Native RECT stores right and bottom in the last two slots.
-            if (rect.Left > b.Left || rect.Top > b.Top || rect.Width < b.Right || rect.Height < b.Bottom)
-                return false;
-            int pid;
-            GetWindowThreadProcessId(w, out pid);
-            using (var proc = Process.GetProcessById(pid))
-                foreach (string name in item.ProcessName.Split('|'))
-                {
-                    string n = name.Trim();
-                    if (n.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                        n = n.Substring(0, n.Length - 4);
-                    if (String.Equals(proc.ProcessName, n, StringComparison.OrdinalIgnoreCase))
-                        return true;
-                }
-        }
-        catch (Exception)
-        {
-        }
-
-        return false;
-    }
-
-    void SetRest(bool value)
-    {
-        if (resting == value)
-            return;
-        resting = value;
-        ticker.Interval = value ? 3000 : 1000;
-        lyrics.Place(value ? IntPtr.Zero : parent, effectsOn);
-        drift.Enabled = !value && effectsOn && parent != IntPtr.Zero;
-        if (value)
-        {
-            analyzer.Enable(false);
-            animation.Stop();
-        }
-        else
-        {
-            Kick();
-            DrawSide();
-        }
-    }
-
-    void StudioTick()
-    {
-        if (!center.game)
-            return;
-        int found = 0;
-        bool full = false;
-        for (int i = 1; i <= 2; i++)
-        {
-            var main = studio.Plans[i].Steps.Find(x => x.Main);
-            if (main != null && main.Alive())
-            {
-                found = i;
-                full = FullGame(main);
-                if (full)
-                    break;
-            }
-        }
-
-        if (playing != 0 && found == 0 && studio.Plans[playing].Return)
-        {
-            SwitchMode(false);
-            return;
-        }
-
-        if (playing != found)
-            playingSince = animationClock.ElapsedMilliseconds;
-        playing = found;
-        center.session = found == 0 ? "" : "本局  " + TimeSpan.FromMilliseconds(animationClock.ElapsedMilliseconds - playingSince).ToString(@"hh\:mm\:ss");
-        SetRest(full);
-        if (!resting && center.expanded && tick % 2 == 0)
-            center.hardware.Sample();
     }
 }
