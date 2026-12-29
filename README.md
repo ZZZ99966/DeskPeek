@@ -1,19 +1,28 @@
-# DeskPeek · 桌面速览 2.2.1（本地测试）
+# DeskPeek · 桌面速览 2.2.1
 
-[下载已发布的 2.2.0 便携版](https://github.com/ZZZ99966/DeskPeek/releases/download/v2.2.0/DeskPeek-2.2.0-Windows-x64.zip) · [查看发布说明](https://github.com/ZZZ99966/DeskPeek/releases/tag/v2.2.0)
+[下载 Windows 10 x64](https://github.com/ZZZ99966/DeskPeek/releases/download/v2.2.1/DeskPeek-2.2.1-Win10-x64.zip) · [下载 Windows 11 x64](https://github.com/ZZZ99966/DeskPeek/releases/download/v2.2.1/DeskPeek-2.2.1-Win11-x64.zip) · [发布说明](https://github.com/ZZZ99966/DeskPeek/releases/tag/v2.2.1)
 
-把图标收起来，把壁纸留给自己。DeskPeek 在 Windows 桌面顶部放置隐形搜索框，在右侧放一条可以收起的控制栏。点开音乐时，曲目信息下方的十二条细线会随声音起伏。
+把图标收起来，把壁纸留给自己。DeskPeek 在 Windows 桌面顶部放置隐形搜索框，在右侧放一条可以收起的控制栏。播放音乐时，曲目信息下方的十二条细线会随声音起伏。
+
+**第一次使用**　解压后运行 `DeskPeek.exe`，点「隐藏桌面图标」。把鼠标移到桌面顶部正中稍停，搜索框会渐显。按 **Ctrl + Alt + O** 可直接搜索，**Ctrl + Alt + I** 可恢复桌面图标。
+
+**从旧版升级**　右键搜索框，选择「退出桌面速览」。备份原目录，再用对应系统的新版 `DeskPeek.exe` 替换旧程序。保留文件名、原路径和个人配置，已有登录启动项可以继续使用。
+
+## 2.2.1 顶部隐形搜索框
+
+- 两版都支持鼠标悬停渐显、离开渐隐。搜索框已移除快捷键提示，快捷键仍然有效。执行启动方案时会显示进度和取消入口。
+- **Windows 10** 保留 2.2.0 的播放器、歌词同步和音量控制逻辑。[使用说明](docs/Win10-2.2.1.txt)
+- **Windows 11** 增加播放器自动识别、默认播放器选择和音量控制设备选择。网易云音乐需启用 SMTC。缺少时间轴时会估算歌词进度，中途打开、拖动进度或单曲循环可能导致偏移，可在「桌面歌词」里选择「从头重新计时」。[使用说明](docs/Win11-2.2.1.txt)
+- Windows 11 版的播放器偏好和最近识别的播放器保存在本机 `%LOCALAPPDATA%\DeskPeekLite` 的 `player-default.txt` 和 `player-last.txt`。请勿分享个人配置。
+
+| 构建目标 | 构建 | 测试 | 输出 |
+|---|---|---|---|
+| Windows 10 x64 | `build.cmd` | `test.cmd` | `build\DeskPeek.exe` |
+| Windows 11 x64 | `build.cmd win11` | `test.cmd win11` | `build\win11\DeskPeek.exe` |
 
 ![DeskPeek 搜索框与媒体卡片的动效演示](docs/deskpeek.gif)
 
-*上图展示 1.2 版的播放器，使用示例曲目和模拟频段，演示悬停、播放和暂停。实际运行时会读取本机媒体会话和默认播放设备。*
-
-## 2.2.1 本地构建
-
-- 把鼠标移到桌面顶部正中稍停，搜索框会渐显。移开后自动渐隐。按 Ctrl + Alt + O 可直接搜索。快捷键提示已移除。启动方案正在执行时保留进度和取消入口。
-- 默认运行 `build.cmd` 和 `test.cmd` 得到原有媒体逻辑和新版搜索框，程序位于 `build\DeskPeek.exe`。
-- 运行 `build.cmd win11` 和 `test.cmd win11` 得到 Windows 11 x64 测试版，程序位于 `build\win11\DeskPeek.exe`。独立编译播放器自动发现、缺失时间轴时的本地估算和输出设备选择。登录启动逻辑保持不变。参见[测试版说明](docs/Win11-2.2.1.txt)。
-- Win11 测试版将播放器偏好和最近识别的播放器保存在本机 `%LOCALAPPDATA%\DeskPeekLite` 的 `player-default.txt` 和 `player-last.txt`，请勿分享个人配置。
+*上图为 1.2 版的历史演示，使用示例曲目和模拟频段。新版搜索框默认隐藏。*
 
 ## 2.2.0 全屏自动休眠
 
