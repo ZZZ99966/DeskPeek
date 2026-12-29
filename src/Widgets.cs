@@ -243,6 +243,9 @@ sealed partial class DesktopWidgets : IDisposable
         InitializeStudio();
         visibility.Tick += (s, e) => ProbeDesktop();
         FrameTimer.Present += Flush;
+        bar.Opacity = 0;
+        edgeWatch.Tick += (s, e) => { if (!edgeFrames.Enabled) PollSearch(); };
+        edgeFrames.Tick += (s, e) => PollSearch();
         DrawBar();
         drift.Tick += (s, e) => Drift();
         animation.Tick += (sender, args) => Animate();
@@ -460,7 +463,7 @@ sealed partial class DesktopWidgets : IDisposable
             center.media.Refresh();
             if (center.expanded)
             {
-                Endpoint.Update(-1);
+                ReadVolume();
                 if (++tick % 2 == 0)
                     center.stats.Sample();
             }
@@ -472,7 +475,13 @@ sealed partial class DesktopWidgets : IDisposable
 
     public void AttachMenu(ContextMenuStrip strip)
     {
+        strip.Opened += (s, e) => menuOpen = bar.Opacity > 0;
+        strip.Closed += (s, e) => menuOpen = false;
         strip.Items.Add("日期和时间设置", null, (s, e) => Jump.Go(31, center.media, items));
+#if WIN11
+        PlayerChoice.Menu(strip);
+        Endpoint.Menu(strip, ReadVolume);
+#endif
         var choices = new ToolStripMenuItem("紫色光晕");
         for (int i = 0; i < 3; i++)
         {
@@ -545,6 +554,16 @@ sealed partial class DesktopWidgets : IDisposable
             Save();
             DrawSide();
         });
+    }
+
+    void ReadVolume()
+    {
+#if WIN11
+        if (!side.held)
+            Endpoint.Poll(host, () => { if (!ending && !resting) RefreshSide(); });
+#else
+        Endpoint.Update(-1);
+#endif
     }
 
     void SetVolume(Point p)
@@ -652,12 +671,15 @@ sealed partial class DesktopWidgets : IDisposable
         this.parent = parent;
         lyrics.Place(resting ? IntPtr.Zero : parent, effectsOn);
         var a = Area;
-        location = new Point(Math.Max(a.Left + 6, Math.Min(a.Left + (a.Width - Theme.W) / 2, Corner.X - Theme.W - 16)), a.Top + (int)(a.Height * .225));
+        location = new Point(a.Left + (a.Width - Theme.W) / 2, a.Top + Aurora.Pad);
         if (!ready)
         {
+#if WIN11
+            PlayerChoice.Prepare();
+#endif
             center.Status();
             center.stats.Sample();
-            Endpoint.Update(-1);
+            ReadVolume();
             ready = true;
             DrawSide();
             center.media.Refresh();
@@ -677,6 +699,7 @@ sealed partial class DesktopWidgets : IDisposable
         }
 
         ProbeDesktop();
+        edgeWatch.Enabled = !resting;
     }
 
     public Point Popup()
@@ -718,11 +741,18 @@ sealed partial class DesktopWidgets : IDisposable
 
         if (progress.Enabled)
         {
+            bar.Opacity = 255;
             DrawProgress();
             return;
         }
 
-        Glass.PaintSearch(bar.Surface(Theme.W + 2 * Aurora.Pad, Theme.H + 2 * Aurora.Pad), Alpha, center.fx.search, center.fx.click, center.phase);
+        double amount = reveal.Amount;
+        byte opacity = (byte)Math.Round(255 * amount);
+        var surface = bar.Surface(Theme.W + 2 * Aurora.Pad, Theme.H + 2 * Aurora.Pad);
+        if (opacity > 0)
+            Glass.PaintSearch(surface, Alpha, center.fx.search, center.fx.click, center.phase, amount);
+        bar.Opacity = opacity;
+        if (opacity == 0) return;
         bar.Present();
     }
 
@@ -740,7 +770,7 @@ sealed partial class DesktopWidgets : IDisposable
         if (!seeBar && !seeSide)
             return;
         center.phase = now * .00037;
-        if (seeBar)
+        if (seeBar && bar.Opacity > 0)
             DrawBar();
         if (seeSide && controls != null)
             paintSide = true;
@@ -916,6 +946,8 @@ sealed partial class DesktopWidgets : IDisposable
     public void Dispose()
     {
         FrameTimer.Present -= Flush;
+        edgeWatch.Dispose();
+        edgeFrames.Dispose();
         DisposeStudio();
         drift.Dispose();
         if (controls != null)

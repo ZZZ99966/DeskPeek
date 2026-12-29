@@ -8,7 +8,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 // Default multimedia output. Query and modify only on an explicit volume gesture.
-static class Endpoint
+static partial class Endpoint
 {
     [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
     class Devices
@@ -18,14 +18,27 @@ static class Endpoint
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface Enumerator
     {
+#if WIN11
+        void ListOutputs(int direction, uint mask, out Collection devices);
+#else
         void Skip();
+#endif
         void GetDefaultAudioEndpoint(int direction, int role, out Device device);
+#if WIN11
+        void ById([MarshalAs(UnmanagedType.LPWStr)] string id, out Device device);
+#endif
     }
 
     [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     interface Device
     {
+#if WIN11
+        void Activate(ref Guid iid, int context, IntPtr args, [MarshalAs(UnmanagedType.IUnknown)] out object api);
+        void Properties(uint access, out PropertyStore properties);
+        void Id([MarshalAs(UnmanagedType.LPWStr)] out string id);
+#else
         void Activate(ref Guid iid, int context, IntPtr args, [MarshalAs(UnmanagedType.Interface)] out Volume volume);
+#endif
     }
 
     [ComImport, Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -48,6 +61,7 @@ static class Endpoint
 
     public static int Level = -1;
     public static bool Muted;
+#if !WIN11
     public static void Update(int change)
     {
         Enumerator services = null;
@@ -90,6 +104,7 @@ static class Endpoint
                 Marshal.ReleaseComObject(services);
         }
     }
+#endif
 }
 
 sealed class Music : IDisposable
@@ -251,12 +266,29 @@ sealed class Music : IDisposable
         }
     }
 
+#if WIN11
+    public bool Estimated { get; private set; }
+    internal static double Advance(double position, double elapsed, bool wasPlaying, bool same)
+    {
+        return same ? position + (wasPlaying ? Math.Max(0, elapsed) : 0) : 0;
+    }
+    public void RestartEstimate()
+    {
+        if (!Estimated) return;
+        sampled = Stopwatch.GetTimestamp();
+        Position = 0;
+        changed();
+    }
+#endif
     readonly LyricClock lyricClock = new LyricClock();
     double lyricCorrection;
     public double LyricTime
     {
         get
         {
+#if WIN11
+            if (Estimated) return Now;
+#endif
             return Math.Max(0, Math.Min(Length, Now + lyricCorrection));
         }
     }
@@ -266,6 +298,9 @@ sealed class Music : IDisposable
         get
         {
             double elapsed = sampled == 0 ? (DateTime.UtcNow - ReadAt).TotalSeconds : (Stopwatch.GetTimestamp() - sampled) / (double)Stopwatch.Frequency;
+#if WIN11
+            if (Estimated) return Advance(Position, elapsed, Playing, true);
+#endif
             return Math.Min(Length, Math.Max(0, Position + (Playing ? elapsed : 0)));
         }
     }
@@ -289,6 +324,9 @@ sealed class Music : IDisposable
                 if (manager == null)
                     manager = Wait(Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
                 var session = manager.GetCurrentSession();
+#if WIN11
+                session = PlayerChoice.Select(manager, session);
+#else
                 if (session == null || session.GetPlaybackInfo().PlaybackStatus != Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing)
                 {
                     foreach (var candidate in manager.GetSessions())
@@ -299,6 +337,7 @@ sealed class Music : IDisposable
                         }
                 }
 
+#endif
                 if (session != null)
                 {
                     has = true;
@@ -306,6 +345,9 @@ sealed class Music : IDisposable
                     source = session.SourceAppUserModelId ?? "";
                     if (source != prevSource || watched == null)
                     {
+#if WIN11
+                        metadataNeeded = true;
+#endif
                         Watch(session);
                         prevSource = source;
                     }
@@ -340,7 +382,12 @@ sealed class Music : IDisposable
                         singer = cachedSinger;
                     }
 
+#if WIN11
+                    Windows.Media.Control.GlobalSystemMediaTransportControlsSessionTimelineProperties time = null;
+                    try { time = session.GetTimelineProperties(); } catch (Exception) { }
+#else
                     var time = session.GetTimelineProperties();
+#endif
                     stamp = Stopwatch.GetTimestamp();
                     when = DateTime.UtcNow;
                     if (time != null)
@@ -389,6 +436,15 @@ sealed class Music : IDisposable
                             lastKey = key;
                         }
 
+#if WIN11
+                        bool missing = has && len <= 0 && Lyrics.Supported(source) &&
+                            title != "正在播放" && title != "已暂停" && title != "暂无播放";
+                        if (missing)
+                            pos = Advance(Position, (stamp - sampled) / (double)Stopwatch.Frequency, Playing,
+                                sampled != 0 && Source == source && Title == title && Singer == singer);
+                        Estimated = missing;
+                        if (play && has) PlayerChoice.Remember(source);
+#endif
                         bool continuous = play && Playing && Source == source && Title == title && Singer == singer && Math.Abs(Length - len) < .01 && sampled != 0;
                         double estimate = lyricClock.Observe(pos, stamp / (double)Stopwatch.Frequency, coarse, continuous);
                         if (continuous)

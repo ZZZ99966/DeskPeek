@@ -127,13 +127,21 @@ static class Glass
         return b;
     }
 
-    public static void PaintSearch(Bitmap b, int alpha, float glow, float press, double phase)
+    public static void PaintSearch(Bitmap b, int alpha, float glow, float press, double phase, double reveal = 1)
     {
         using (var g = G(b))
         {
             g.Clear(Color.Transparent);
             g.TranslateTransform(Aurora.Pad, Aurora.Pad);
+            float travel = (float)(1 - reveal);
+            g.TranslateTransform(0, -5 * travel);
+            var rim = g.Save();
+            g.TranslateTransform(Theme.W / 2, 0);
+            g.ScaleTransform(1 - .055f * travel, 1);
+            g.TranslateTransform(-Theme.W / 2, 0);
             Aurora.SearchRim(g, alpha, phase, glow, press);
+            g.Restore(rim);
+            g.TranslateTransform(Theme.W / 2 - 117, 0);
             var beforeIcon = g.Save();
             g.TranslateTransform(31, 28);
             float factor = 1 + .08f * glow - .13f * press;
@@ -147,22 +155,7 @@ static class Glass
             }
 
             g.Restore(beforeIcon);
-            Text(g, "搜索应用、文件和文件夹", text, bright, 56 + (int)(4 * glow), 0, 260, 58);
-            int x = 399;
-            foreach (string key in new[]
-            {
-                "Ctrl",
-                "Alt",
-                "O"
-            }
-
-            )
-            {
-                int w = key == "Ctrl" ? 36 : key == "Alt" ? 31 : 24;
-                Rect(g, x, 17, w, 24, 7, W(13), 35);
-                Text(g, key, num, quiet, x, 16, w, 25, 1);
-                x += w + 5;
-            }
+            Text(g, "搜索应用、文件和文件夹", text, Color.FromArgb((int)(244 * reveal), bright), 56, 0, 220, 58);
         }
     }
 }

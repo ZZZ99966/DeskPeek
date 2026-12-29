@@ -20,6 +20,9 @@ sealed class Spectrum : IDisposable
     {
         void Skip();
         void GetDefaultAudioEndpoint(int flow, int role, out Device endpoint);
+#if WIN11
+        void ById([MarshalAs(UnmanagedType.LPWStr)] string id, out Device endpoint);
+#endif
     }
 
     [ComImport, Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -228,7 +231,12 @@ sealed class Spectrum : IDisposable
         try
         {
             devices = (Enumerator)new Devices();
-            devices.GetDefaultAudioEndpoint(0, 1, out output);
+#if WIN11
+            string selectedOutput = Endpoint.Current;
+            if (selectedOutput != null) devices.ById(selectedOutput, out output);
+            else
+#endif
+                devices.GetDefaultAudioEndpoint(0, 1, out output);
             string endpoint;
             output.GetId(out endpoint);
             Guid iid = typeof(Client).GUID;
@@ -314,6 +322,11 @@ sealed class Spectrum : IDisposable
                     Device d = null;
                     try
                     {
+#if WIN11
+                        string nextOutput = Endpoint.Current;
+                        if (nextOutput != null) devices.ById(nextOutput, out d);
+                        else
+#endif
                         devices.GetDefaultAudioEndpoint(0, 1, out d);
                         string current;
                         d.GetId(out current);

@@ -71,6 +71,8 @@ sealed partial class DesktopWidgets
         var corner = Corner;
         int h = center.Height;
         seeBar = VisibleAt(bar, location, Theme.W / 2, Theme.H / 2) || VisibleAt(bar, location, 38, 28) || VisibleAt(bar, location, Theme.W - 38, 28);
+        if (!seeBar && full == IntPtr.Zero && (AtEdge() || progress.Enabled && DesktopAt(root, new Point(location.X + Theme.W / 2, location.Y + 28))))
+            seeBar = true;
         seeSide = VisibleAt(side, corner, 134, 40) || VisibleAt(side, corner, 254, 40);
         if (center.expanded && !seeSide)
         {
@@ -158,6 +160,7 @@ sealed partial class DesktopWidgets
         {
             asleepAt = animationClock.ElapsedMilliseconds;
             trimmed = false;
+            SleepSearch();
             ticker.Stop();
             drift.Stop();
             animation.Stop();
@@ -173,6 +176,7 @@ sealed partial class DesktopWidgets
 
         if (parent == IntPtr.Zero)
             return;
+        edgeWatch.Start();
         ticker.Start();
         center.media.Refresh();
         lyrics.Place(parent, effectsOn);
@@ -180,7 +184,7 @@ sealed partial class DesktopWidgets
         nextScan = 0;
         center.Status();
         center.stats.Sample();
-        Endpoint.Update(-1);
+        ReadVolume();
         DrawBar();
         DrawSide();
         Kick();

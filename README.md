@@ -1,12 +1,19 @@
-# DeskPeek · 桌面速览 2.2.0
+# DeskPeek · 桌面速览 2.2.1（本地测试）
 
-[下载 Windows x64 便携版](https://github.com/ZZZ99966/DeskPeek/releases/download/v2.2.0/DeskPeek-2.2.0-Windows-x64.zip) · [查看发布说明](https://github.com/ZZZ99966/DeskPeek/releases/tag/v2.2.0)
+[下载已发布的 2.2.0 便携版](https://github.com/ZZZ99966/DeskPeek/releases/download/v2.2.0/DeskPeek-2.2.0-Windows-x64.zip) · [查看发布说明](https://github.com/ZZZ99966/DeskPeek/releases/tag/v2.2.0)
 
-把图标收起来，把壁纸留给自己。DeskPeek 在 Windows 桌面中上方放一个搜索框，在右侧放一条可以收起的控制栏。点开音乐时，曲目信息下方的十二条细线会随声音起伏。
+把图标收起来，把壁纸留给自己。DeskPeek 在 Windows 桌面顶部放置隐形搜索框，在右侧放一条可以收起的控制栏。点开音乐时，曲目信息下方的十二条细线会随声音起伏。
 
 ![DeskPeek 搜索框与媒体卡片的动效演示](docs/deskpeek.gif)
 
 *上图展示 1.2 版的播放器，使用示例曲目和模拟频段，演示悬停、播放和暂停。实际运行时会读取本机媒体会话和默认播放设备。*
+
+## 2.2.1 本地构建
+
+- 把鼠标移到桌面顶部正中稍停，搜索框会渐显。移开后自动渐隐。按 Ctrl + Alt + O 可直接搜索。快捷键提示已移除。启动方案正在执行时保留进度和取消入口。
+- 默认运行 `build.cmd` 和 `test.cmd` 得到原有媒体逻辑和新版搜索框，程序位于 `build\DeskPeek.exe`。
+- 运行 `build.cmd win11` 和 `test.cmd win11` 得到 Windows 11 x64 测试版，程序位于 `build\win11\DeskPeek.exe`。独立编译播放器自动发现、缺失时间轴时的本地估算和输出设备选择。登录启动逻辑保持不变。参见[测试版说明](docs/Win11-2.2.1.txt)。
+- Win11 测试版将播放器偏好和最近识别的播放器保存在本机 `%LOCALAPPDATA%\DeskPeekLite` 的 `player-default.txt` 和 `player-last.txt`，请勿分享个人配置。
 
 ## 2.2.0 全屏自动休眠
 

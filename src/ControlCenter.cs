@@ -313,6 +313,10 @@ sealed partial class Center
             T(g, TimeAt(length), Glass.tiny, gray, 205, 324, 99, 20, 2);
         }
 
+#if WIN11
+        else if (!sample && media != null && media.Estimated)
+            T(g, "≈ " + TimeAt(elapsed) + "   估算进度", Glass.tiny, gray, 32, 324, 256, 20);
+#endif
         Transport(g, 99, 2);
         Transport(g, 168, 3);
         Transport(g, 237, 4);

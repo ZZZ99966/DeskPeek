@@ -175,6 +175,9 @@ static class Lyrics
 
     public static bool Supported(string source)
     {
+#if WIN11
+        if (PlayerChoice.Known(source) != "") return true;
+#endif
         return Regex.IsMatch(source ?? "", @"(?i)(applemusic|spotify|cloudmusic|qqmusic|kugou|kuwo|zunemusic|musicbee|foobar2000|aimp|lx-music|yesplaymusic|potplayer|wmplayer|microsoft\.media\.player)");
     }
 
@@ -186,12 +189,30 @@ static class Lyrics
         public double duration { get; set; }
     }
 
+#if WIN11
+    internal static Record ChooseTimed(Record[] rows, string title, string artist)
+    {
+        string name = Normalize(title), performer = Normalize(artist);
+        if (rows == null || name.Length == 0 || performer.Length == 0) return null;
+        return Array.Find(rows, x => x != null && !String.IsNullOrWhiteSpace(x.syncedLyrics) &&
+            Normalize(x.trackName) == name && Normalize(x.artistName) == performer);
+    }
+#endif
+
     public static List<Verse> Online(string title, string by, double duration)
     {
-        if (String.IsNullOrWhiteSpace(title) || String.IsNullOrWhiteSpace(by) || duration < 4 || duration > 3600 || title.Length > 160 || by.Length > 160 || by == "系统媒体")
+        bool unknown = false;
+#if WIN11
+        unknown = duration == 0;
+#endif
+        if (String.IsNullOrWhiteSpace(title) || String.IsNullOrWhiteSpace(by) || (!unknown && duration < 4) || duration > 3600 || title.Length > 160 || by.Length > 160 || by == "系统媒体")
             return null;
         string artist = Regex.Split(by, @"\s+[—–]\s+")[0].Trim();
         string url = "https://lrclib.net/api/get?artist_name=" + Uri.EscapeDataString(artist) + "&track_name=" + Uri.EscapeDataString(title) + "&duration=" + Math.Round(duration).ToString(CultureInfo.InvariantCulture);
+#if WIN11
+        if (unknown)
+            url = "https://lrclib.net/api/search?artist_name=" + Uri.EscapeDataString(artist) + "&track_name=" + Uri.EscapeDataString(title);
+#endif
         var request = (HttpWebRequest)WebRequest.Create(url);
         request.UserAgent = "DeskPeek/2.2 (https://github.com/ZZZ99966/DeskPeek)";
         request.Timeout = request.ReadWriteTimeout = 5500;
@@ -204,8 +225,14 @@ static class Lyrics
             int length = reader.ReadBlock(bytes, 0, bytes.Length);
             if (length >= bytes.Length)
                 return null;
-            var r = new JavaScriptSerializer().Deserialize<Record>(new string (bytes, 0, length));
-            if (r == null || Math.Abs(r.duration - duration) > 3 || String.IsNullOrWhiteSpace(r.syncedLyrics))
+            var json = new string(bytes, 0, length);
+            var parser = new JavaScriptSerializer();
+#if WIN11
+            var r = unknown ? ChooseTimed(parser.Deserialize<Record[]>(json), title, artist) : parser.Deserialize<Record>(json);
+#else
+            var r = parser.Deserialize<Record>(json);
+#endif
+            if (r == null || (!unknown && Math.Abs(r.duration - duration) > 3) || String.IsNullOrWhiteSpace(r.syncedLyrics))
                 return null;
             var lines = Parse(r.syncedLyrics);
             return lines.Exists(l => l.text.Length > 0) ? lines : null;

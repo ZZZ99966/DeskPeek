@@ -169,12 +169,20 @@ sealed class LyricView : IDisposable
 
         lyrics.DropDownItems.Add(timing);
         lyrics.DropDownItems.Add("重新匹配", null, (s, e) => Reset());
+#if WIN11
+        var resync = lyrics.DropDownItems.Add("从头重新计时", null, (s, e) => media.RestartEstimate());
+#endif
         lyrics.DropDownItems.Add(info);
         lyrics.DropDownOpening += (s, e) =>
         {
             enable.Checked = Enabled;
             network.Checked = Online;
             info.Text = status;
+#if WIN11
+            resync.Visible = media.Estimated;
+            if (media.Estimated && media.Playing && Enabled)
+                info.Text = status + " · 估算进度";
+#endif
             timing.Enabled = lines != null && media.Playing;
             timing.Text = "本曲时间微调    ·    " + (shiftMs == 0 || !timing.Enabled ? "自动" : (shiftMs > 0 ? "提前 " : "延后 ") + (Math.Abs(shiftMs) * .001).ToString("0.#") + " 秒");
         };
@@ -241,7 +249,11 @@ sealed class LyricView : IDisposable
             return;
         }
 
-        if (!media.Playing || !media.HasSession || media.Length <= 0 || String.IsNullOrWhiteSpace(media.Title))
+        bool ready = media.Length > 0;
+#if WIN11
+        ready |= media.Estimated;
+#endif
+        if (!media.Playing || !media.HasSession || !ready || String.IsNullOrWhiteSpace(media.Title))
         {
             status = "等待播放";
             if (!shown)
@@ -286,6 +298,9 @@ sealed class LyricView : IDisposable
 
         status = "正在匹配…";
         bool web = Online && Lyrics.Supported(source);
+#if WIN11
+        bool offline = !Online;
+#endif
         System.Threading.ThreadPool.QueueUserWorkItem(_ =>
         {
             List<Verse> result = null;
@@ -293,6 +308,9 @@ sealed class LyricView : IDisposable
             try
             {
                 result = Lyrics.Local(Folder, song, artist);
+#if WIN11
+                if (result == null && offline) label = "本地无歌词 · 在线匹配未开启";
+#endif
                 if (result != null)
                     label = "本地同步歌词";
                 else if (web && generation == token && media.Playing)

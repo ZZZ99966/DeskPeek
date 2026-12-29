@@ -128,6 +128,20 @@ sealed class Pane : NativeWindow, IDisposable
         return art;
     }
 
+    byte opacity = 255;
+    public byte Opacity
+    {
+        get { return opacity; }
+        set
+        {
+            bool wasHidden = opacity == 0;
+            opacity = value;
+            if (Handle == IntPtr.Zero || wasHidden == (value == 0)) return;
+            if (value != 0) Paint();
+            Native.SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, value == 0 ? 0x93 : 0x53);
+        }
+    }
+
     public void Present()
     {
         if (Handle != IntPtr.Zero)
@@ -165,7 +179,7 @@ sealed class Pane : NativeWindow, IDisposable
             Paint();
         }
 
-        Native.SetWindowPos(Handle, IntPtr.Zero, pt.X, pt.Y, art.Width, art.Height, 0x50);
+        Native.SetWindowPos(Handle, IntPtr.Zero, pt.X, pt.Y, art.Width, art.Height, opacity == 0 ? 0x90 : 0x50);
     }
 
     internal static bool Upload(IntPtr handle, Bitmap art, byte opacity)
@@ -197,14 +211,14 @@ sealed class Pane : NativeWindow, IDisposable
         if (!fallback)
         {
             if (memory == IntPtr.Zero)
-                fallback = !Upload(Handle, art, 255);
+                fallback = !Upload(Handle, art, opacity);
             else
             {
                 var size = art.Size;
                 var source = Point.Empty;
                 var blend = new Blend
                 {
-                    alpha = 255,
+                    alpha = opacity,
                     format = 1
                 };
                 fallback = !UpdateLayeredWindow(Handle, IntPtr.Zero, IntPtr.Zero, ref size, memory, ref source, 0, ref blend, 2);

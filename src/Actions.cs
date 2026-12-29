@@ -19,6 +19,10 @@ static class Jump
     public const string Clock = "Microsoft.WindowsAlarms_8wekyb3d8bbwe!App";
     static string Normal(string source)
     {
+#if WIN11
+        string known = PlayerChoice.Known(source);
+        if (known != "") return known;
+#endif
         string key = (source ?? "").ToLowerInvariant();
         if (key.Contains("applemusic"))
             return "AppleMusic";
@@ -43,6 +47,10 @@ static class Jump
 
     public static string PlayerLabel(string source)
     {
+#if WIN11
+        if (String.IsNullOrEmpty(source)) return PlayerChoice.Idle;
+        if (PlayerChoice.Known(source) != "") return PlayerChoice.Name(PlayerChoice.Known(source));
+#endif
         string s = Normal(source);
         switch (s)
         {
@@ -119,12 +127,20 @@ static class Jump
         }
 
         string n = Normal(source);
+#if WIN11
+        if (n == "" || PlayerChoice.Known(source) != "")
+        {
+            PlayerChoice.Open(source ?? "", entries);
+            return;
+        }
+#else
         if (n == "" || n == "AppleMusic")
         {
             App(Apple);
             return;
         }
 
+#endif
         string title = n == "QQMusic" ? "QQ音乐" : n == "msedge" ? "Microsoft Edge" : n == "chrome" ? "Google Chrome" : n == "cloudmusic" ? "网易云音乐" : n == "bilibili" ? "哔哩哔哩" : n;
         var entry = entries.Find(e => e.group == 1 && String.Equals(e.name, title, StringComparison.OrdinalIgnoreCase));
         if (entry != null)
@@ -139,12 +155,14 @@ static class Jump
             return;
         }
 
+#if !WIN11
         if (System.Text.RegularExpressions.Regex.IsMatch(source ?? "", @"^[A-Za-z0-9_.-]+_[A-Za-z0-9]+![A-Za-z0-9_.-]+$"))
         {
             App(source);
             return;
         }
 
+#endif
         if (handle == IntPtr.Zero)
             MessageBox.Show("此播放器未提供可切换的窗口。请从任务栏打开。", "桌面速览");
     }
